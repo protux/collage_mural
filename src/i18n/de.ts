@@ -46,7 +46,7 @@ export const de = {
   "layout.shuffle": "Neu anordnen",
   "preview.empty": "Hier erscheint deine Collage.",
   "preview.label":
-    "Vorschau der Collage. Pfeiltasten verschieben den Ausschnitt des gewählten Fotos, Plus und Minus zoomen, 0 setzt zurück, Enter wählt das nächste Foto, Escape beendet die Auswahl.",
+    "Vorschau der Collage. Pfeiltasten verschieben den Ausschnitt des gewählten Fotos, Plus und Minus zoomen, R dreht (mit Umschalt nach links), 0 setzt zurück, Enter wählt das nächste Foto, Escape beendet die Auswahl.",
   "preview.hint":
     "Tipp: Klicke oder tippe auf ein Foto, um Format und Zoom zu ändern. Ziehen verschiebt den Ausschnitt, zwei Finger oder Strg + Mausrad zoomen, Doppelklick setzt zurück.",
   "export.heading": "Exportieren",
@@ -70,6 +70,9 @@ export const de = {
   "photo.format": "Format",
   "photo.original": "Original",
   "photo.zoom": "Zoom",
+  "photo.rotate": "Foto drehen",
+  "photo.rotateLeft": "Nach links drehen",
+  "photo.rotateRight": "Nach rechts drehen",
   "photo.reset": "Ausschnitt zurücksetzen",
   "photo.close": "Bearbeiten beenden",
   "footer.privacy": "Deine Fotos werden nur in diesem Browser verarbeitet und nie hochgeladen.",

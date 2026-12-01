@@ -47,7 +47,7 @@ export const en: Dictionary = {
   "layout.shuffle": "Shuffle layout",
   "preview.empty": "Your collage will appear here.",
   "preview.label":
-    "Collage preview. Arrow keys move the visible part of the selected photo, plus and minus zoom, 0 resets, Enter selects the next photo, Escape ends the selection.",
+    "Collage preview. Arrow keys move the visible part of the selected photo, plus and minus zoom, R rotates (Shift+R to the left), 0 resets, Enter selects the next photo, Escape ends the selection.",
   "preview.hint":
     "Tip: click or tap a photo to change its format and zoom. Drag to move the visible part, pinch or Ctrl + scroll to zoom, double-click to reset.",
   "export.heading": "Export",
@@ -70,6 +70,9 @@ export const en: Dictionary = {
   "photo.format": "Format",
   "photo.original": "Original",
   "photo.zoom": "Zoom",
+  "photo.rotate": "Rotate photo",
+  "photo.rotateLeft": "Rotate left",
+  "photo.rotateRight": "Rotate right",
   "photo.reset": "Reset crop",
   "photo.close": "Done editing",
   "footer.privacy": "Your photos are processed only in this browser and never uploaded.",

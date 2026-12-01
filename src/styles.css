@@ -784,6 +784,16 @@ input[type="range"] {
   border-style: dashed;
 }
 
+.photo-rotate {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.photo-rotate .button {
+  padding-inline: 0.5rem;
+}
+
 .photo-panel-row {
   display: grid;
   grid-template-columns: auto minmax(8rem, 1fr) auto;

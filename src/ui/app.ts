@@ -19,6 +19,7 @@ import {
   type Adjustment,
 } from "../core/adjust";
 import { CENTER, panFocus, zoomAt, type Focus } from "../core/geometry";
+import { rotatedSize, rotateFocus, turn } from "../core/rotation";
 import { MAX_IMAGES, filterImageFiles, planImport, previewEdge } from "../core/imports";
 import {
   computeLayout,
@@ -113,6 +114,8 @@ function queryDom() {
     photoZoom: $("#photo-zoom", HTMLInputElement),
     photoZoomOutput: $("#photo-zoom-output", HTMLOutputElement),
     photoReset: $("#photo-reset", HTMLButtonElement),
+    photoRotateLeft: $("#photo-rotate-left", HTMLButtonElement),
+    photoRotateRight: $("#photo-rotate-right", HTMLButtonElement),
     shuffle: $("#shuffle", HTMLButtonElement),
     exportSize: $("#export-size", HTMLSelectElement),
     exportType: $("#export-type", HTMLSelectElement),
@@ -163,13 +166,19 @@ const colorInfo = memo(
 );
 
 const adjOf = (s: AppState, id: string): Adjustment => s.adjust[id] ?? DEFAULT_ADJUSTMENT;
+/** Size of a photo as shown, i.e. after its rotation (ADR 0019). */
+const photoSize = (s: AppState, i: ImageItem) =>
+  rotatedSize(i.width, i.height, adjOf(s, i.id).rotation);
 /** Aspect ratios the layout works with: the photo's own or the chosen preset (ADR 0018). */
 const aspectsOf = (s: AppState) =>
-  s.images.map((i) => layoutAspect(i.width, i.height, adjOf(s, i.id).aspect));
+  s.images.map((i) => {
+    const { width, height } = photoSize(s, i);
+    return layoutAspect(width, height, adjOf(s, i.id).aspect);
+  });
 const gapOf = (s: AppState) => effectiveGap(s.gapPercent / 100, s.images.length);
 /** Inputs that require a new layout search. The frame width is not one of them. */
 const searchKey = (s: AppState) =>
-  `${idsKey(s.images)}|${s.images.map((i) => adjOf(s, i.id).aspect).join(",")}|${s.format}`;
+  `${idsKey(s.images)}|${s.images.map((i) => `${adjOf(s, i.id).aspect}@${adjOf(s, i.id).rotation}`).join(",")}|${s.format}`;
 const avoidFor = (s: AppState) => (s.avoid?.key === searchKey(s) ? s.avoid.signature : "");
 
 const treeFor = memo(
@@ -195,6 +204,7 @@ const cellsFor = memo(
 const frameColorOf = (s: AppState) => resolveFrameColor(s.frame, colorInfo(s.images).suggestions);
 const focusList = (s: AppState) => s.images.map((i) => adjOf(s, i.id).focus);
 const zoomList = (s: AppState) => s.images.map((i) => adjOf(s, i.id).zoom);
+const rotationList = (s: AppState) => s.images.map((i) => adjOf(s, i.id).rotation);
 
 function exportJob(s: AppState, type = s.exportType): ExportJob {
   return {
@@ -204,6 +214,7 @@ function exportJob(s: AppState, type = s.exportType): ExportJob {
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
     focus: focusList(s),
     zoom: zoomList(s),
+    rotation: rotationList(s),
     format: s.format,
     longEdge: s.exportEdge,
     type,
@@ -249,7 +260,12 @@ export function startApp(locale: Locale): void {
     const localeChanged = !prev || prev.locale !== s.locale;
     const imagesChanged = !prev || prev.images !== s.images;
     const aspectsChanged =
-      !prev || s.images.some((i) => adjOf(s, i.id).aspect !== adjOf(prev, i.id).aspect);
+      !prev ||
+      s.images.some(
+        (i) =>
+          adjOf(s, i.id).aspect !== adjOf(prev, i.id).aspect ||
+          adjOf(s, i.id).rotation !== adjOf(prev, i.id).rotation,
+      );
     if (localeChanged) applyTexts(s.locale);
     if (localeChanged || imagesChanged) renderSwatches(s, dom, t);
     if (localeChanged || imagesChanged || aspectsChanged) renderThumbs(s, dom, t);
@@ -486,6 +502,13 @@ function wireThumbs(store: Store<AppState>, dom: Dom): void {
   });
 }
 
+function thumbImage(img: ImageItem, rotation: number): HTMLImageElement {
+  const node = el("img", { src: img.thumbUrl, alt: img.name });
+  // the square thumbnail of the centre turns along with the photo (CSSOM: allowed by the CSP)
+  if (rotation) node.style.transform = `rotate(${rotation}deg)`;
+  return node;
+}
+
 function renderThumbs(s: AppState, dom: Dom, t: T): void {
   const { images } = s;
   const items = images.map((img, i) => {
@@ -509,7 +532,7 @@ function renderThumbs(s: AppState, dom: Dom, t: T): void {
     return el(
       "li",
       { class: "thumb", draggable: "true", "data-index": String(i), title: img.name },
-      el("img", { src: img.thumbUrl, alt: img.name }),
+      thumbImage(img, adjOf(s, img.id).rotation),
       el("span", { class: "thumb-index", "aria-hidden": "true" }, String(n)),
       ...(adjOf(s, img.id).aspect !== "original"
         ? [el("span", { class: "thumb-badge" }, adjOf(s, img.id).aspect)]
@@ -724,6 +747,7 @@ function drawPreview(s: AppState, dom: Dom): void {
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
     focus: focusList(s),
     zoom: zoomList(s),
+    rotation: rotationList(s),
   });
   // the photo being adjusted (preview only, never exported)
   const selected = s.selected ? s.images.findIndex((i) => i.id === s.selected) : -1;
@@ -808,7 +832,7 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
   const panBy = (b: Box, dx: number, dy: number, from = adjOf(store.get(), b.item.id).focus) => {
     const { zoom } = adjOf(store.get(), b.item.id);
     adjust(b.item.id, {
-      focus: panFocus(from, dx, dy, b.item.width, b.item.height, b.w, b.h, zoom),
+      focus: panFocus(from, dx, dy, size(b).width, size(b).height, b.w, b.h, zoom),
     });
   };
   /** Zoom to `to`, keeping the photo point under (clientX, clientY) in place. */
@@ -819,10 +843,16 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
     const ay = Math.min(1, Math.max(0, (clientY - b.top) / b.h));
     adjust(b.item.id, {
       zoom,
-      focus: zoomAt(a.focus, a.zoom, zoom, ax, ay, b.item.width, b.item.height, b.w / b.h),
+      focus: zoomAt(a.focus, a.zoom, zoom, ax, ay, size(b).width, size(b).height, b.w / b.h),
     });
   };
   const resetView = (id: string) => adjust(id, { focus: CENTER, zoom: 1 });
+  const size = (b: Box) => photoSize(store.get(), b.item);
+  /** Quarter turn; the chosen photo point stays in focus. */
+  const rotate = (id: string, direction: 1 | -1) => {
+    const a = adjOf(store.get(), id);
+    adjust(id, { rotation: turn(a.rotation, direction), focus: rotateFocus(a.focus, direction) });
+  };
 
   // ---- pointer: mouse, touch, pen. One pointer drags, two pointers pinch-zoom.
   const pointers = new Map<number, { x: number; y: number }>();
@@ -1024,6 +1054,7 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
     else if (e.key === "+" || e.key === "=") zoomTo(box, zoom * KEY_ZOOM, ...centre(box));
     else if (e.key === "-" || e.key === "_") zoomTo(box, zoom / KEY_ZOOM, ...centre(box));
     else if (e.key === "0") resetView(box.item.id);
+    else if (e.key === "r" || e.key === "R") rotate(box.item.id, e.shiftKey ? -1 : 1);
     else if (e.key === "Enter") {
       const next = images[(box.index + (e.shiftKey ? images.length - 1 : 1)) % images.length];
       if (next) select(next.id);
@@ -1057,6 +1088,14 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
   dom.photoZoom.addEventListener("input", () => {
     const box = selectedBox();
     if (box) zoomTo(box, Number(dom.photoZoom.value), box.left + box.w / 2, box.top + box.h / 2);
+  });
+  dom.photoRotateLeft.addEventListener("click", () => {
+    const id = store.get().selected;
+    if (id) rotate(id, -1);
+  });
+  dom.photoRotateRight.addEventListener("click", () => {
+    const id = store.get().selected;
+    if (id) rotate(id, 1);
   });
   dom.photoReset.addEventListener("click", () => {
     const id = store.get().selected;

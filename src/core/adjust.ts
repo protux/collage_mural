@@ -1,4 +1,5 @@
 import { CENTER, type Focus } from "./geometry";
+import type { Rotation } from "./rotation";
 
 /**
  * Per-photo adjustments (ADR 0018): fixed aspect ratio, zoom and the focus point that
@@ -27,10 +28,18 @@ export const MAX_ZOOM = 3;
 export interface Adjustment {
   aspect: AspectId;
   zoom: number;
+  /** focus in the rotated photo */
   focus: Focus;
+  /** clockwise quarter turns, e.g. to fix a photo saved the wrong way round (ADR 0019) */
+  rotation: Rotation;
 }
 
-export const DEFAULT_ADJUSTMENT: Adjustment = { aspect: "original", zoom: 1, focus: CENTER };
+export const DEFAULT_ADJUSTMENT: Adjustment = {
+  aspect: "original",
+  zoom: 1,
+  focus: CENTER,
+  rotation: 0,
+};
 
 /** Aspect ratio the layout uses for a photo of (w, h) with the given preset. */
 export function layoutAspect(w: number, h: number, aspect: AspectId): number {
@@ -48,6 +57,10 @@ export function clampZoom(zoom: number): number {
 
 export function isDefault(a: Adjustment): boolean {
   return (
-    a.aspect === "original" && a.zoom === 1 && a.focus.x === CENTER.x && a.focus.y === CENTER.y
+    a.aspect === "original" &&
+    a.zoom === 1 &&
+    a.rotation === 0 &&
+    a.focus.x === CENTER.x &&
+    a.focus.y === CENTER.y
   );
 }

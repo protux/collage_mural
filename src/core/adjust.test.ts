@@ -45,5 +45,6 @@ describe("isDefault", () => {
     expect(isDefault({ ...DEFAULT_ADJUSTMENT, zoom: 1.5 })).toBe(false);
     expect(isDefault({ ...DEFAULT_ADJUSTMENT, aspect: "1:1" })).toBe(false);
     expect(isDefault({ ...DEFAULT_ADJUSTMENT, focus: { x: 0.2, y: 0.5 } })).toBe(false);
+    expect(isDefault({ ...DEFAULT_ADJUSTMENT, rotation: 90 })).toBe(false);
   });
 });

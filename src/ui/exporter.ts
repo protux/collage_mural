@@ -2,6 +2,7 @@ import { toPixelRect, type Focus } from "../core/geometry";
 import { exportDecodeSize } from "../core/imports";
 import type { Cell } from "../core/layout";
 import { MIME_TYPES, sizeForLongEdge, type ExportType, type FormatId } from "../core/formats";
+import { rotatedSize, type Rotation } from "../core/rotation";
 import { drawBackground, drawCell } from "../render/renderCollage";
 import { decodeForExport, releaseCanvas } from "./imageImport";
 import type { ImageItem } from "./state";
@@ -17,6 +18,8 @@ export interface ExportJob {
   focus: readonly (Focus | undefined)[];
   /** zoom per image index, as in the preview */
   zoom: readonly (number | undefined)[];
+  /** clockwise rotation per image index, as in the preview */
+  rotation: readonly (Rotation | undefined)[];
   format: FormatId;
   longEdge: number;
   type: ExportType;
@@ -42,7 +45,11 @@ export async function renderToBlob(job: ExportJob): Promise<Blob> {
       const px = toPixelRect(cell, width, height);
       if (px.w <= 0 || px.h <= 0) continue;
       const zoom = job.zoom[cell.index] ?? 1;
-      const size = exportDecodeSize(item.width, item.height, px.w, px.h, zoom);
+      const rotation = job.rotation[cell.index] ?? 0;
+      // size needed in the rotated photo, decoded from the stored (unrotated) original
+      const turned = rotatedSize(item.width, item.height, rotation);
+      const need = exportDecodeSize(turned.width, turned.height, px.w, px.h, zoom);
+      const size = rotatedSize(need.width, need.height, rotation);
       let bitmap: ImageBitmap | null = null;
       try {
         bitmap = await decodeForExport(item, size.width, size.height);
@@ -59,6 +66,7 @@ export async function renderToBlob(job: ExportJob): Promise<Blob> {
         job.cornerRadius,
         job.focus[cell.index],
         zoom,
+        rotation,
       );
       bitmap?.close();
     }

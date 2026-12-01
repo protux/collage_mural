@@ -20,3 +20,4 @@
 | [0016](0016-flaky-tests-sind-fehler.md)                 | Flaky Tests lassen die Pipeline scheitern                  | angenommen                               |
 | [0017](0017-bildausschnitt-verschieben.md)              | Bildausschnitt verschieben (Fokuspunkt)                    | angenommen, ergänzt durch 0018           |
 | [0018](0018-format-und-zoom-pro-foto.md)                | Festes Format und Zoom pro Foto                            | angenommen                               |
+| [0019](0019-foto-drehen.md)                             | Fotos drehen                                               | angenommen                               |

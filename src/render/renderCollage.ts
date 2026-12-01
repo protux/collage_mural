@@ -1,4 +1,5 @@
 import { CENTER, coverSourceRect, toPixelRect, type Focus } from "../core/geometry";
+import { rotatedSize, rotateRectToSource, type Rotation } from "../core/rotation";
 import type { Cell } from "../core/layout";
 
 export interface RenderImage {
@@ -20,6 +21,8 @@ export interface RenderOptions {
   focus?: readonly (Focus | undefined)[];
   /** zoom per image (same index as `images`); 1 if missing */
   zoom?: readonly (number | undefined)[];
+  /** clockwise rotation per image (same index as `images`); 0 if missing */
+  rotation?: readonly (Rotation | undefined)[];
 }
 
 /** Corner radius used for "rounded" corners, relative to the shorter edge. */
@@ -39,6 +42,8 @@ export type RenderContext = Pick<
   | "closePath"
   | "rect"
   | "stroke"
+  | "translate"
+  | "rotate"
 > & {
   fillStyle: CanvasRenderingContext2D["fillStyle"];
   strokeStyle: CanvasRenderingContext2D["strokeStyle"];
@@ -88,16 +93,31 @@ export function drawCell(
   cornerRadius: number,
   focus: Focus = CENTER,
   zoom = 1,
+  rotation: Rotation = 0,
 ): void {
   const r = toPixelRect(cell, width, height);
   if (r.w <= 0 || r.h <= 0) return;
-  const src = coverSourceRect(img.width, img.height, r.w / r.h, focus, zoom);
+  // crop in the rotated photo, then map back to the stored bitmap (ADR 0019)
+  const turned = rotatedSize(img.width, img.height, rotation);
+  const crop = coverSourceRect(turned.width, turned.height, r.w / r.h, focus, zoom);
+  const src = rotateRectToSource(crop, rotation, img.width, img.height);
   ctx.save();
   ctx.imageSmoothingQuality = "high";
   ctx.beginPath();
   roundedRectPath(ctx, r.x, r.y, r.w, r.h, cornerRadius * Math.min(width, height));
   ctx.clip();
-  ctx.drawImage(img.source, src.x, src.y, src.w, src.h, r.x, r.y, r.w, r.h);
+  if (rotation === 0) {
+    ctx.drawImage(img.source, src.x, src.y, src.w, src.h, r.x, r.y, r.w, r.h);
+  } else {
+    // draw the stored bitmap turned around the cell centre; for quarter turns the
+    // destination is the cell with width and height swapped
+    const quarter = rotation % 180 !== 0;
+    const dw = quarter ? r.h : r.w;
+    const dh = quarter ? r.w : r.h;
+    ctx.translate(r.x + r.w / 2, r.y + r.h / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.drawImage(img.source, src.x, src.y, src.w, src.h, -dw / 2, -dh / 2, dw, dh);
+  }
   ctx.restore();
 }
 
@@ -116,6 +136,7 @@ export function renderCollage(ctx: RenderContext, o: RenderOptions): void {
         o.cornerRadius,
         o.focus?.[cell.index],
         o.zoom?.[cell.index],
+        o.rotation?.[cell.index],
       );
   }
 }

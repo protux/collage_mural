@@ -20,6 +20,8 @@ function mockContext() {
     closePath: record("closePath"),
     rect: record("rect"),
     stroke: record("stroke"),
+    translate: record("translate"),
+    rotate: record("rotate"),
     fillStyle: "",
     strokeStyle: "",
     lineWidth: 1,
@@ -119,6 +121,33 @@ describe("renderCollage", () => {
     renderCollage(ctx, { ...base, cornerRadius: 0, zoom: [2] });
     expect(named("drawImage")[0]!.args.slice(1, 5)).toEqual([100, 100, 200, 200]);
     expect(named("drawImage")[1]!.args.slice(1, 5)).toEqual([200, 0, 400, 400]); // zoom 1
+  });
+
+  it("draws a rotated photo turned around the cell centre", () => {
+    const { ctx, named } = mockContext();
+    // image 1 (800x400) turned clockwise is 400x800; in the 400x400 px cell (500,50) the
+    // centred crop is the middle square of the turned photo = the middle of the original
+    renderCollage(ctx, { ...base, cornerRadius: 0, rotation: [undefined, 90] });
+    expect(named("rotate")).toHaveLength(1);
+    expect(named("rotate")[0]!.args[0]).toBeCloseTo(Math.PI / 2);
+    expect(named("translate")[0]!.args).toEqual([700, 250]);
+    expect(named("drawImage")[1]!.args).toEqual([source, 200, 0, 400, 400, -200, -200, 400, 400]);
+    // unrotated photos are drawn as before, without transforms
+    expect(named("drawImage")[0]!.args).toEqual([source, 0, 0, 400, 400, 100, 50, 400, 400]);
+    expect(named("save").length).toBe(named("restore").length);
+  });
+
+  it("swaps the destination size of a quarter-turned photo in a non-square cell", () => {
+    const { ctx, named } = mockContext();
+    // cell 400x200 px, image 400x400 turned by 270°: destination drawn as 200 wide, 400 high
+    renderCollage(ctx, {
+      ...base,
+      cells: [{ index: 0, x: 0.1, y: 0.1, w: 0.4, h: 0.4 }],
+      rotation: [270],
+      cornerRadius: 0,
+    });
+    const args = named("drawImage")[0]!.args as number[];
+    expect(args.slice(5)).toEqual([-100, -200, 200, 400]);
   });
 
   it("drawSelection draws two rings inside the cell", () => {
