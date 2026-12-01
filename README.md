@@ -1,0 +1,35 @@
+# Mural: Fotocollagen im Browser
+
+Fotos hineinziehen, Format wählen, fertig. Mural baut automatisch eine Collage mit
+gleichmäßigen Fugen und lässt dich Rahmenfarbe, Rahmenbreite und Ecken einstellen.
+Alles läuft lokal im Browser, es werden keine Fotos hochgeladen.
+
+## Funktionen
+
+- Drag & Drop oder Dateiauswahl, bis zu 40 Fotos
+- Formate: quadratisch (1:1), Hochformat (4:5), Querformat (3:2)
+- Automatisches Layout mit möglichst wenig Beschnitt, „Neu anordnen“ für Varianten
+- Reihenfolge per Drag & Drop oder Pfeiltasten änderbar
+- Rahmenfarbe: Klassisch (Weiß, Creme, Grau, Schwarz), passend zu den Fotos berechnet
+  (hell, dunkel, Akzent), Palettenfarben aus den Fotos oder eine eigene Farbe
+- Spitze oder abgerundete Ecken, Rahmenbreite einstellbar
+- Export als JPEG oder PNG mit 1080, 2048 oder 4096 px, Teilen auf Mobilgeräten
+- Deutsch und Englisch
+
+## Entwicklung
+
+```sh
+npm ci
+npm run dev        # Dev-Server
+npm run check      # Format, Typen, Unit-Tests, Build
+npm run test:e2e   # Playwright E2E-Tests
+```
+
+Regeln für die Entwicklung stehen in [AGENTS.md](AGENTS.md), Architekturentscheidungen
+in [docs/adr](docs/adr/README.md).
+
+## Deployment
+
+Bei jedem Push auf `main` testet und veröffentlicht der Workflow
+`.github/workflows/deploy.yml` die App auf GitHub Pages. Einmalig nötig: In den
+Repository-Einstellungen unter _Settings → Pages → Source_ „GitHub Actions“ wählen.

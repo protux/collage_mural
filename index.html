@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Fotocollagen direkt im Browser erstellen – ohne Upload." />
+    <meta name="theme-color" content="#f6f3ee" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <title>Mural – Fotocollagen</title>
+  </head>
+  <body>
+    <header class="masthead">
+      <div class="brand">
+        <h1>Mural</h1>
+        <p data-i18n="app.tagline">Fotos rein, Collage raus. Alles bleibt auf deinem Gerät.</p>
+      </div>
+      <button
+        type="button"
+        class="lang"
+        id="lang-toggle"
+        data-i18n="lang.switch"
+        data-i18n-aria="lang.switchLabel"
+      >
+        English
+      </button>
+    </header>
+
+    <main class="workspace">
+      <aside class="panel" aria-labelledby="images-heading">
+        <section class="block">
+          <div class="block-head">
+            <h2 id="images-heading" data-i18n="images.heading">Fotos</h2>
+            <span class="count" id="image-count"></span>
+          </div>
+
+          <label class="dropzone" id="dropzone" for="file-input">
+            <input id="file-input" type="file" accept="image/*" multiple class="visually-hidden" />
+            <span class="dropzone-title" id="drop-title" data-i18n="drop.title"
+              >Fotos hierher ziehen</span
+            >
+            <span class="dropzone-or" data-i18n="drop.or">oder</span>
+            <span class="button button-secondary" data-i18n="drop.button">Fotos auswählen</span>
+            <span class="dropzone-hint" data-i18n="drop.hint"></span>
+          </label>
+          <p class="status" id="import-status" role="status" aria-live="polite"></p>
+
+          <ol class="thumbs" id="thumbs"></ol>
+          <div class="thumbs-footer" id="thumbs-footer" hidden>
+            <p class="hint" data-i18n="images.reorderHint"></p>
+            <button type="button" class="link" id="clear-images" data-i18n="images.clear">
+              Alle entfernen
+            </button>
+          </div>
+        </section>
+
+        <section class="block">
+          <h2 data-i18n="options.heading">Gestaltung</h2>
+
+          <fieldset class="field">
+            <legend data-i18n="options.format">Format</legend>
+            <div class="segmented" id="format-group">
+              <label>
+                <input type="radio" name="format" value="square" checked />
+                <span
+                  ><i class="shape shape-square" aria-hidden="true"></i
+                  ><b data-i18n="format.square">Quadratisch</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="format" value="portrait" />
+                <span
+                  ><i class="shape shape-portrait" aria-hidden="true"></i
+                  ><b data-i18n="format.portrait">Hochformat</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="format" value="landscape" />
+                <span
+                  ><i class="shape shape-landscape" aria-hidden="true"></i
+                  ><b data-i18n="format.landscape">Querformat</b></span
+                >
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend data-i18n="options.corners">Ecken</legend>
+            <div class="segmented" id="corner-group">
+              <label>
+                <input type="radio" name="corners" value="sharp" />
+                <span
+                  ><i class="corner corner-sharp" aria-hidden="true"></i
+                  ><b data-i18n="corners.sharp">Spitz</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="corners" value="rounded" checked />
+                <span
+                  ><i class="corner corner-rounded" aria-hidden="true"></i
+                  ><b data-i18n="corners.rounded">Abgerundet</b></span
+                >
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label for="gap" class="field-label">
+              <span data-i18n="options.gap">Rahmenbreite</span>
+              <output id="gap-output" for="gap"></output>
+            </label>
+            <input type="range" id="gap" min="0" max="6" step="0.25" value="2" />
+          </div>
+
+          <fieldset class="field">
+            <legend data-i18n="options.frameColor">Rahmenfarbe</legend>
+            <div class="swatch-group">
+              <p class="swatch-label" data-i18n="color.presets">Klassisch</p>
+              <div class="swatches" id="preset-swatches"></div>
+            </div>
+            <div class="swatch-group">
+              <p class="swatch-label" data-i18n="color.suggested">Passend zu deinen Fotos</p>
+              <div class="swatches swatches-suggested" id="suggested-swatches"></div>
+              <p class="hint" id="suggested-hint" data-i18n="color.needImages"></p>
+            </div>
+            <div class="swatch-group" id="palette-group" hidden>
+              <p class="swatch-label" data-i18n="color.palette">Aus den Fotos</p>
+              <div class="swatches" id="palette-swatches"></div>
+            </div>
+            <div class="swatch-group">
+              <label class="custom-color">
+                <input
+                  type="radio"
+                  name="frame"
+                  value="custom"
+                  class="visually-hidden"
+                  id="custom-radio"
+                />
+                <input type="color" id="custom-color" value="#c2552d" />
+                <span data-i18n="color.custom">Eigene Farbe</span>
+              </label>
+            </div>
+          </fieldset>
+        </section>
+      </aside>
+
+      <section class="stage" aria-labelledby="preview-heading">
+        <h2 id="preview-heading" class="visually-hidden" data-i18n="preview.label">Vorschau</h2>
+        <div class="stage-canvas" id="stage-canvas">
+          <canvas id="preview" data-i18n-aria="preview.label" role="img"></canvas>
+          <p class="stage-empty" id="stage-empty" data-i18n="preview.empty">
+            Hier erscheint deine Collage.
+          </p>
+        </div>
+
+        <div class="toolbar" id="toolbar">
+          <button type="button" class="button button-secondary" id="shuffle">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18">
+              <path
+                d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span data-i18n="layout.shuffle">Neu anordnen</span>
+          </button>
+
+          <div class="export">
+            <label class="compact">
+              <span data-i18n="export.size">Größe</span>
+              <select id="export-size">
+                <option value="1080">1080 px</option>
+                <option value="2048" selected>2048 px</option>
+                <option value="4096">4096 px</option>
+              </select>
+            </label>
+            <label class="compact">
+              <span data-i18n="export.type">Dateiformat</span>
+              <select id="export-type">
+                <option value="jpeg">JPEG</option>
+                <option value="png">PNG</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              class="button button-primary"
+              id="download"
+              data-i18n="export.download"
+            >
+              Herunterladen
+            </button>
+            <button
+              type="button"
+              class="button button-secondary"
+              id="share"
+              data-i18n="export.share"
+              hidden
+            >
+              Teilen
+            </button>
+          </div>
+        </div>
+        <p class="status" id="export-status" role="status" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p data-i18n="footer.privacy"></p>
+    </footer>
+
+    <div class="drop-overlay" id="drop-overlay" aria-hidden="true">
+      <p data-i18n="drop.title">Fotos hierher ziehen</p>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
