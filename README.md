@@ -27,7 +27,7 @@ npm ci
 npm run dev        # Dev-Server
 npm run check      # Format, Typen, Unit-Tests, Build
 npm run test:e2e   # Playwright E2E-Tests (Chromium, Firefox, Telefon)
-PW_WEBKIT=1 npm run test:e2e   # zusätzlich WebKit/iPhone (braucht Systembibliotheken)
+npm run test:e2e:all           # alle Browser inkl. Safari/iPhone, per Docker
 ```
 
 Regeln für die Entwicklung stehen in [AGENTS.md](AGENTS.md), Architekturentscheidungen

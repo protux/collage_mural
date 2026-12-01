@@ -116,11 +116,27 @@ async function buildFiles(page: Page, photos: Photo[], handle: "input" | "drop")
   );
 }
 
-/** Adds photos via the file input and waits until they are shown. */
+/**
+ * Waits until the preview has really been drawn with `count` photos. Visibility alone is
+ * not enough: the preview is drawn in an animation frame, and some environments (e.g.
+ * headless WebKit) deliver those rarely.
+ */
+export async function expectPreviewDrawn(page: Page, count: number) {
+  await expect
+    .poll(async () => {
+      const layout = (await page.locator("#preview").getAttribute("data-layout")) ?? "";
+      return layout.match(/\d+/g)?.length ?? 0;
+    })
+    .toBe(count);
+  await expect(page.locator("#preview")).toBeVisible();
+}
+
+/** Adds photos via the file input and waits until they are shown and drawn. */
 export async function addPhotos(page: Page, photos: Photo[]) {
   const before = await page.locator("#thumbs li").count();
   await buildFiles(page, photos, "input");
   await expect(page.locator("#thumbs li")).toHaveCount(before + photos.length);
+  await expectPreviewDrawn(page, before + photos.length);
 }
 
 export const dropPhotos = (page: Page, photos: Photo[]) => buildFiles(page, photos, "drop");

@@ -11,17 +11,18 @@ sm_mural ist eine reine Browser-App, die aus mehreren Fotos eine Collage baut.
 
 ## Befehle
 
-| Zweck                          | Befehl                                    |
-| ------------------------------ | ----------------------------------------- |
-| Abhängigkeiten installieren    | `npm ci`                                  |
-| Dev-Server                     | `npm run dev`                             |
-| Typprüfung                     | `npm run typecheck`                       |
-| Unit-Tests                     | `npm test`                                |
-| Unit-Tests mit Coverage        | `npm run coverage`                        |
-| Formatierung prüfen / anwenden | `npm run format:check` / `npm run format` |
-| Produktions-Build              | `npm run build`                           |
-| E2E-Tests (baut vorher)        | `npm run test:e2e`                        |
-| Alles wie in der CI            | `npm run check`                           |
+| Zweck                                              | Befehl                                    |
+| -------------------------------------------------- | ----------------------------------------- |
+| Abhängigkeiten installieren                        | `npm ci`                                  |
+| Dev-Server                                         | `npm run dev`                             |
+| Typprüfung                                         | `npm run typecheck`                       |
+| Unit-Tests                                         | `npm test`                                |
+| Unit-Tests mit Coverage                            | `npm run coverage`                        |
+| Formatierung prüfen / anwenden                     | `npm run format:check` / `npm run format` |
+| Produktions-Build                                  | `npm run build`                           |
+| E2E-Tests (baut vorher)                            | `npm run test:e2e`                        |
+| E2E in allen Browsern inkl. Safari/iPhone (Docker) | `npm run test:e2e:all`                    |
+| Alles wie in der CI                                | `npm run check`                           |
 
 **Definition of Done:** `npm run check` läuft grün. Bei UI-Änderungen läuft zusätzlich
 `npm run test:e2e` grün.
@@ -98,6 +99,13 @@ docs/adr/   Architekturentscheidungen.
   werden keine Binärdateien eingecheckt.
 - Zustand über `data-frame-color` und `data-layout` an der Vorschau prüfen, statt
   Pixel zu raten.
+- Die Vorschau wird in einem Animation-Frame gezeichnet. Headless WebKit liefert diese
+  manchmal nur etwa einmal pro Sekunde. Vor Pixel-Prüfungen deshalb mit
+  `expectPreviewDrawn()` (macht `addPhotos()` automatisch) oder `expect.poll` auf den
+  gezeichneten Zustand warten, nie nur auf Sichtbarkeit.
+- Lokal fehlen für WebKit oft Systembibliotheken (z. B. Arch). `npm run test:e2e:all`
+  nutzt deshalb das Playwright-Docker-Image. Dessen Version muss zur Version von
+  `@playwright/test` in `package.json` passen.
 
 ## Datenschutzerklärung
 

@@ -15,7 +15,8 @@
     "test:e2e": "vite build && playwright test",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run typecheck && npm test && npm run build"
+    "check": "npm run format:check && npm run typecheck && npm test && npm run build",
+    "test:e2e:all": "vite build && docker run --rm --ipc=host --user \"$(id -u):$(id -g)\" -e HOME=/tmp -e PW_WEBKIT=1 -v \"$PWD:/work\" -w /work mcr.microsoft.com/playwright:v1.65.1-noble npx playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
