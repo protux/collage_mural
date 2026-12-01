@@ -99,6 +99,10 @@ docs/adr/   Architekturentscheidungen.
   werden keine Binärdateien eingecheckt.
 - Zustand über `data-frame-color`, `data-layout`, `data-selected` und `data-cells` an
   der Vorschau prüfen, statt Pixel zu raten.
+- Wer Positionen aus `data-cells` liest, um zu klicken, wartet vorher mit
+  `previewIdle()`, bis kein Neuzeichnen mehr aussteht (`data-pending`). Sonst passen
+  Position und gezeichnete Anordnung nach einer Änderung nicht zusammen. Die App selbst
+  wertet Klicks gegen die _gezeichnete_ Anordnung aus.
 - Seiten können durch Layout-Änderungen einmal scrollen (Foto-Bereich erscheint, Scroll
   Anchoring). Wer prüft, dass eine Eingabe _nicht_ scrollt, nimmt den Referenzwert erst
   nach `scrollSettled()`.

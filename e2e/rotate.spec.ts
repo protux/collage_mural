@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
-import { addPhotos, expect, near, pixel, previewSize, test } from "./helpers";
+import { addPhotos, expect, near, pixel, previewIdle, previewSize, test } from "./helpers";
 
 /**
  * One 400x200 photo, left half red, right half blue, filling a square collage without
@@ -70,6 +70,7 @@ test("a turned photo gets an upright cell and its thumbnail turns along", async 
     return (w * box.width) / (h * box.height);
   };
   expect(await cellAspect()).toBeGreaterThan(1);
+  await previewIdle(page);
   const box = (await page.locator("#preview").boundingBox())!;
   const [[x, y, w, h]] = JSON.parse((await page.locator("#preview").getAttribute("data-cells"))!);
   await page.mouse.click(box.x + (x + w / 2) * box.width, box.y + (y + h / 2) * box.height);

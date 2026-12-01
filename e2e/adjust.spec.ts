@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
-import { addPhotos, expect, near, test } from "./helpers";
+import { addPhotos, expect, near, previewIdle, test } from "./helpers";
 
 /** Builds the white photo with a centred 60x60 green square and adds it. */
 async function addSquarePhoto(page: Page) {
@@ -41,6 +41,7 @@ function greenWidth(page: Page) {
 
 /** Cell of photo `index` in canvas pixels, from the data-cells test hook. */
 async function cellBox(page: Page, index: number) {
+  await previewIdle(page);
   const box = (await page.locator("#preview").boundingBox())!;
   const cells = JSON.parse(
     (await page.locator("#preview").getAttribute("data-cells"))!,

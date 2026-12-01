@@ -210,3 +210,12 @@ export async function scrollSettled(page: Page): Promise<number> {
     .toBe(true);
   return last;
 }
+
+/**
+ * Waits until no preview redraw is pending, so positions read from `data-cells` match
+ * what is drawn (the preview is drawn in an animation frame, which headless browsers may
+ * deliver late).
+ */
+export async function previewIdle(page: Page) {
+  await expect(page.locator("#preview")).not.toHaveAttribute("data-pending", "true");
+}

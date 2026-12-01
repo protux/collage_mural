@@ -262,9 +262,11 @@ export function startApp(locale: Locale): void {
   let frame = 0;
   const schedulePreview = () => {
     if (frame) return;
+    dom.preview.dataset.pending = "true"; // test hook: a redraw is due
     frame = requestAnimationFrame(() => {
       frame = 0;
       drawPreview(store.get(), dom);
+      delete dom.preview.dataset.pending;
     });
   };
   new ResizeObserver(schedulePreview).observe(dom.stage);
@@ -749,11 +751,17 @@ function syncPhotoPanel(s: AppState, dom: Dom, t: T): void {
 
 /* ---------- preview ---------- */
 
+/** The arrangement currently visible in the preview (photo ids and their cells). */
+let drawnPreview: { ids: readonly string[]; cells: readonly Cell[] } = { ids: [], cells: [] };
+
 function drawPreview(s: AppState, dom: Dom): void {
   const { stage, preview: canvas, empty } = dom;
   empty.hidden = s.images.length > 0;
   canvas.hidden = s.images.length === 0;
-  if (s.images.length === 0) return;
+  if (s.images.length === 0) {
+    drawnPreview = { ids: [], cells: [] };
+    return;
+  }
 
   const style = getComputedStyle(stage);
   const availW = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
@@ -792,6 +800,7 @@ function drawPreview(s: AppState, dom: Dom): void {
   const selected = s.selected ? s.images.findIndex((i) => i.id === s.selected) : -1;
   const cell = cellsFor(s)[selected];
   if (cell) drawSelection(ctx, cell, width, height, s.rounded ? ROUNDED_RADIUS : 0, dpr);
+  drawnPreview = { ids: s.images.map((i) => i.id), cells: cellsFor(s) };
   // for e2e tests and debugging
   canvas.dataset.frameColor = frameColor;
   canvas.dataset.selected = cell ? String(selected) : "";
@@ -838,19 +847,23 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
   };
   type Box = NonNullable<ReturnType<typeof cellBox>>;
 
-  /** Cell under a point (client coordinates). */
+  /**
+   * Photo under a point (client coordinates), looked up in the arrangement that is
+   * currently *drawn*: right after a change the new layout is only drawn with the next
+   * animation frame, and a click must hit the photo the user sees.
+   */
   const hit = (clientX: number, clientY: number): Box | null => {
     const s = store.get();
-    for (let i = 0; i < s.images.length; i++) {
-      const b = cellBox(s, i);
-      if (
-        b &&
-        clientX >= b.left &&
-        clientX <= b.left + b.w &&
-        clientY >= b.top &&
-        clientY <= b.top + b.h
-      )
-        return b;
+    const rect = canvas.getBoundingClientRect();
+    for (const [k, cell] of drawnPreview.cells.entries()) {
+      const left = rect.left + cell.x * rect.width;
+      const top = rect.top + cell.y * rect.height;
+      const w = cell.w * rect.width;
+      const h = cell.h * rect.height;
+      if (clientX < left || clientX > left + w || clientY < top || clientY > top + h) continue;
+      const index = s.images.findIndex((i) => i.id === drawnPreview.ids[k]);
+      const item = s.images[index];
+      return item ? { item, index, left, top, w, h } : null;
     }
     return null;
   };

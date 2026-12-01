@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addPhotos, expect, test } from "./helpers";
+import { addPhotos, expect, previewIdle, test } from "./helpers";
 
 const SIX = [
   { w: 600, h: 400, color: "#d24b2a" },
@@ -12,6 +12,7 @@ const SIX = [
 
 /** Cells of the preview (normalised), from the data-cells test hook. */
 async function cells(page: Page): Promise<number[][]> {
+  await previewIdle(page);
   return JSON.parse((await page.locator("#preview").getAttribute("data-cells"))!);
 }
 
@@ -94,4 +95,49 @@ test("the level survives a new arrangement and is not part of resetting the crop
 
   await page.getByRole("button", { name: "Neu anordnen" }).click();
   await expect.poll(() => relativeArea(page, 1)).toBeGreaterThan(2);
+});
+
+test("a click selects the photo that is visible, even before the new layout is drawn", async ({
+  page,
+}) => {
+  // Slow device, made deterministic: while `__holdFrames` is set, animation frames are
+  // queued, so the preview keeps showing the previous arrangement until they are released.
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window);
+    const queue: FrameRequestCallback[] = [];
+    const w = window as unknown as { __holdFrames: boolean; __releaseFrames: () => void };
+    w.__holdFrames = false;
+    w.__releaseFrames = () => {
+      w.__holdFrames = false;
+      for (const cb of queue.splice(0)) raf(cb);
+    };
+    window.requestAnimationFrame = (cb) => {
+      if (!w.__holdFrames) return raf(cb);
+      queue.push(cb);
+      return 0;
+    };
+  });
+  await page.goto("/");
+  await addPhotos(page, SIX);
+  await clickPhoto(page, 0);
+  const drawn = await cells(page); // what the user sees right now
+  await page.evaluate(() => {
+    (window as unknown as { __holdFrames: boolean }).__holdFrames = true;
+  });
+  await page.getByRole("radio", { name: "Hauptfoto" }).check(); // rearranges, not drawn yet
+  await expect(page.locator("#preview")).toHaveAttribute("data-pending", "true");
+  expect(await page.locator("#preview").getAttribute("data-cells")).toBe(JSON.stringify(drawn));
+
+  // click photo 4 where it is visible now
+  const box = (await page.locator("#preview").boundingBox())!;
+  const [x, y, w, h] = drawn[3]!;
+  await page.mouse.click(box.x + (x! + w! / 2) * box.width, box.y + (y! + h! / 2) * box.height);
+  await expect(page.locator("#photo-title")).toHaveText("Foto 4");
+
+  // once drawn, the new arrangement shows photo 1 as the main photo
+  await page.evaluate(() =>
+    (window as unknown as { __releaseFrames: () => void }).__releaseFrames(),
+  );
+  await previewIdle(page);
+  expect(await relativeArea(page, 0)).toBeGreaterThan(1.5);
 });
