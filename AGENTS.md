@@ -85,6 +85,9 @@ docs/adr/   Architekturentscheidungen.
   Eigenschaftstests (viele zufällige Eingaben, Invarianten prüfen). Diese Invarianten
   dürfen nicht abgeschwächt werden, nur damit Tests grün werden.
 - Bugfix = erst ein Test, der den Bug zeigt, dann der Fix.
+- Ein flaky Test ist ein Fehler (ADR 0016): Ursache finden (Race Condition in der App
+  oder ein Test, der einen Zwischenzustand statt des Endzustands prüft) und beheben,
+  nie einfach neu starten oder abschwächen.
 - Zu jeder Funktion gehören Tests für Fehler- und Randfälle, nicht nur für den
   Normalfall (ADR 0012).
 - E2E-Tests (`e2e/`) laufen gegen den Produktions-Build in Chromium, Firefox und auf

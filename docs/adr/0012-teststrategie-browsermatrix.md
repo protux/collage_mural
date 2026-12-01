@@ -1,6 +1,6 @@
 # ADR 0012: Teststrategie – Browsermatrix, Fehlerpfade, ehrliche Coverage
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR 0016
 - Datum: 2026-12-01
 - Ergänzt: ADR 0008
 

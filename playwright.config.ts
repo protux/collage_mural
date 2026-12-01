@@ -13,7 +13,10 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
   forbidOnly: CI,
+  // A retry shows whether a failure is reproducible, but a test that only passes on
+  // retry still fails the run: flaky tests often hide real bugs (ADR 0016).
   retries: CI ? 1 : 0,
+  failOnFlakyTests: true,
   reporter: CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: "http://localhost:4173",

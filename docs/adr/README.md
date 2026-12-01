@@ -17,3 +17,4 @@
 | [0013](0013-rahmenfarben-praezisierung.md)              | Rahmenfarben: Mindestanteil, stabile Palettenwahl          | angenommen                               |
 | [0014](0014-content-security-policy.md)                 | Content Security Policy                                    | angenommen                               |
 | [0015](0015-git-sha256.md)                              | Git-Repository im SHA-256-Format                           | angenommen                               |
+| [0016](0016-flaky-tests-sind-fehler.md)                 | Flaky Tests lassen die Pipeline scheitern                  | angenommen                               |
