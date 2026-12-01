@@ -673,7 +673,8 @@ input[type="range"] {
     margin: calc(-1 * clamp(1rem, 2.5vw, 2rem)) calc(-1 * clamp(1rem, 3vw, 2.5rem)) 0;
     box-shadow: 0 10px 18px -14px rgb(40 30 20 / 0.5);
   }
-  .has-images .toolbar {
+  .has-images .toolbar,
+  .has-images .preview-hint {
     order: -2;
   }
   .has-images #export-status {
@@ -691,6 +692,32 @@ input[type="range"] {
   box-shadow:
     0 1px 2px rgb(0 0 0 / 0.08),
     0 18px 40px -12px rgb(40 30 20 / 0.35);
+}
+
+/* moving the visible part of a photo: the canvas handles all touch gestures itself */
+.stage-canvas canvas {
+  touch-action: none;
+  /* long press on iOS/Android must not select text or open a context menu */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.stage-canvas canvas.can-pan {
+  cursor: grab;
+}
+
+.stage-canvas canvas.is-panning {
+  cursor: grabbing;
+}
+
+.stage-canvas canvas:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.preview-hint {
+  margin: 0;
 }
 
 .stage-empty {

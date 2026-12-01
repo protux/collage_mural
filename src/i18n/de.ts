@@ -45,7 +45,10 @@ export const de = {
   "color.needImages": "Füge Fotos hinzu, um passende Farben zu erhalten.",
   "layout.shuffle": "Neu anordnen",
   "preview.empty": "Hier erscheint deine Collage.",
-  "preview.label": "Vorschau der Collage",
+  "preview.label":
+    "Vorschau der Collage. Pfeiltasten verschieben den Ausschnitt des markierten Fotos, Enter wählt das nächste Foto, Escape setzt den Ausschnitt zurück.",
+  "preview.hint":
+    "Tipp: Ziehe ein Foto in der Vorschau, um den Ausschnitt zu verschieben. Doppelklick oder Doppeltippen setzt ihn zurück.",
   "export.heading": "Exportieren",
   "export.size": "Größe (lange Kante)",
   "export.type": "Dateiformat",

@@ -9,6 +9,7 @@ import {
   type SuggestionId,
 } from "../core/frameColor";
 import { EXPORT_LONG_EDGES, exportFilename, formatAspect, type FormatId } from "../core/formats";
+import { CENTER, panFocus, type Focus } from "../core/geometry";
 import { MAX_IMAGES, filterImageFiles, planImport, previewEdge } from "../core/imports";
 import {
   computeLayout,
@@ -26,7 +27,7 @@ import {
   type PaletteColor,
 } from "../core/palette";
 import { DICTIONARIES, STORAGE_KEY, translate, type Locale, type MessageKey } from "../i18n";
-import { renderCollage, ROUNDED_RADIUS } from "../render/renderCollage";
+import { drawSelection, renderCollage, ROUNDED_RADIUS } from "../render/renderCollage";
 import {
   canCopyImage,
   canShareFiles,
@@ -94,6 +95,7 @@ function queryDom() {
     stage: $("#stage-canvas", HTMLDivElement),
     preview: $("#preview", HTMLCanvasElement),
     empty: $("#stage-empty", HTMLParagraphElement),
+    previewHint: $("#preview-hint", HTMLParagraphElement),
     shuffle: $("#shuffle", HTMLButtonElement),
     exportSize: $("#export-size", HTMLSelectElement),
     exportType: $("#export-type", HTMLSelectElement),
@@ -170,6 +172,7 @@ const cellsFor = memo(
 );
 
 const frameColorOf = (s: AppState) => resolveFrameColor(s.frame, colorInfo(s.images).suggestions);
+const focusList = (s: AppState) => s.images.map((i) => s.focus[i.id]);
 
 function exportJob(s: AppState, type = s.exportType): ExportJob {
   return {
@@ -177,6 +180,7 @@ function exportJob(s: AppState, type = s.exportType): ExportJob {
     images: s.images,
     frameColor: frameColorOf(s),
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
+    focus: focusList(s),
     format: s.format,
     longEdge: s.exportEdge,
     type,
@@ -189,7 +193,7 @@ const exportKey = (s: AppState, type = s.exportType) =>
     .map((c) => `${c.x},${c.y},${c.w},${c.h}`)
     .join(
       ";",
-    )}|${idsKey(s.images)}|${frameColorOf(s)}|${s.rounded}|${s.format}|${s.exportEdge}|${type}`;
+    )}|${idsKey(s.images)}|${JSON.stringify(focusList(s))}|${frameColorOf(s)}|${s.rounded}|${s.format}|${s.exportEdge}|${type}`;
 
 const status = (error: boolean, ...messages: StatusMessage[]): Status => ({ messages, error });
 
@@ -205,6 +209,7 @@ export function startApp(locale: Locale): void {
   wireThumbs(store, dom);
   wireOptions(store, dom);
   wireExport(store, dom, t);
+  wirePreviewPanning(store, dom);
   wireUnloadGuard(store);
 
   let frame = 0;
@@ -236,9 +241,13 @@ export function startApp(locale: Locale): void {
 function setImages(store: Store<AppState>, images: ImageItem[]): void {
   store.update((s) => {
     const frame = reconcileFrameChoice(s.frame, colorInfo(images).palette);
+    const ids = new Set(images.map((i) => i.id));
     return {
       images,
       frame,
+      // forget crops and selection of removed photos
+      focus: Object.fromEntries(Object.entries(s.focus).filter(([id]) => ids.has(id))),
+      selected: s.selected && ids.has(s.selected) ? s.selected : null,
       ...(frame.kind === "custom" && frame !== s.frame ? { customHex: frame.hex } : {}),
     };
   });
@@ -624,6 +633,7 @@ function syncControls(s: AppState, dom: Dom, t: T): void {
   dom.exportSize.value = String(s.exportEdge);
   dom.exportType.value = s.exportType;
   dom.shuffle.disabled = n < 2;
+  dom.previewHint.hidden = n === 0;
   dom.download.disabled = n === 0 || s.exporting;
   dom.share.disabled = n === 0 || s.exporting;
   renderStatus(dom.importStatus, s.importStatus, t);
@@ -667,11 +677,179 @@ function drawPreview(s: AppState, dom: Dom): void {
     })),
     frameColor,
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
+    focus: focusList(s),
   });
+  // keyboard selection, only while the preview has focus (never exported)
+  const selected = s.selected ? s.images.findIndex((i) => i.id === s.selected) : -1;
+  const cell = cellsFor(s)[selected];
+  if (cell && document.activeElement === canvas)
+    drawSelection(ctx, cell, width, height, s.rounded ? ROUNDED_RADIUS : 0, dpr);
   // for e2e tests and debugging
   canvas.dataset.frameColor = frameColor;
+  canvas.dataset.selected = cell && document.activeElement === canvas ? String(selected) : "";
   const tree = treeFor(s);
   canvas.dataset.layout = tree ? treeSignature(tree) : "";
+}
+
+/* ---------- moving the visible part of a photo (ADR 0017) ---------- */
+
+/** Small steps for the arrow keys, large ones with Shift (CSS pixels). */
+const KEY_STEP = 8;
+const KEY_STEP_LARGE = 40;
+const DOUBLE_TAP_MS = 350;
+const TAP_SLOP_PX = 6;
+
+function wirePreviewPanning(store: Store<AppState>, dom: Dom): void {
+  const canvas = dom.preview;
+
+  /** Cell under a point (client coordinates), with the cell size in CSS pixels. */
+  const hit = (clientX: number, clientY: number) => {
+    const rect = canvas.getBoundingClientRect();
+    const nx = (clientX - rect.left) / rect.width;
+    const ny = (clientY - rect.top) / rect.height;
+    const s = store.get();
+    const cell = cellsFor(s).find(
+      (c) => nx >= c.x && nx <= c.x + c.w && ny >= c.y && ny <= c.y + c.h,
+    );
+    const item = cell && s.images[cell.index];
+    return cell && item ? { item, cellW: cell.w * rect.width, cellH: cell.h * rect.height } : null;
+  };
+
+  const setFocus = (id: string, focus: Focus | null) =>
+    store.update((s) => {
+      const next = { ...s.focus };
+      if (focus) next[id] = focus;
+      else delete next[id];
+      return { focus: next };
+    });
+
+  const pan = (
+    item: ImageItem,
+    dx: number,
+    dy: number,
+    cellW: number,
+    cellH: number,
+    from?: Focus,
+  ) =>
+    setFocus(
+      item.id,
+      panFocus(
+        from ?? store.get().focus[item.id] ?? CENTER,
+        dx,
+        dy,
+        item.width,
+        item.height,
+        cellW,
+        cellH,
+      ),
+    );
+
+  // Pointer: mouse, touch and pen. The photo follows the pointer.
+  let drag: {
+    pointer: number;
+    item: ImageItem;
+    cellW: number;
+    cellH: number;
+    x: number;
+    y: number;
+    from: Focus;
+    moved: boolean;
+  } | null = null;
+  let lastTap: { id: string; time: number } | null = null;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || drag) return;
+    const target = hit(e.clientX, e.clientY);
+    if (!target) return;
+    e.preventDefault();
+    // Keeps receiving moves when the finger leaves the canvas. Not available for every
+    // pointer (e.g. synthetic ones); dragging still works inside the canvas then.
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    drag = {
+      pointer: e.pointerId,
+      ...target,
+      x: e.clientX,
+      y: e.clientY,
+      from: store.get().focus[target.item.id] ?? CENTER,
+      moved: false,
+    };
+    canvas.classList.add("is-panning");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag) {
+      canvas.classList.toggle("can-pan", hit(e.clientX, e.clientY) !== null);
+      return;
+    }
+    if (e.pointerId !== drag.pointer) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > TAP_SLOP_PX) drag.moved = true;
+    // always relative to the start, so rounding errors do not add up
+    pan(drag.item, dx, dy, drag.cellW, drag.cellH, drag.from);
+  });
+  const end = (e: PointerEvent) => {
+    if (!drag || e.pointerId !== drag.pointer) return;
+    const { item, moved } = drag;
+    drag = null;
+    canvas.classList.remove("is-panning");
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    // pointercancel: the browser took over the gesture (e.g. a system gesture)
+    if (moved || e.type === "pointercancel") {
+      lastTap = null;
+      return;
+    }
+    // double click / double tap resets the photo to the centre
+    if (lastTap && lastTap.id === item.id && e.timeStamp - lastTap.time < DOUBLE_TAP_MS) {
+      setFocus(item.id, null);
+      lastTap = null;
+    } else lastTap = { id: item.id, time: e.timeStamp };
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+
+  // Keyboard: the preview is focusable; arrows move the marked photo, Enter picks the
+  // next one (Shift+Enter the previous one), Escape resets it.
+  const selectedCell = () => {
+    const s = store.get();
+    const index = s.images.findIndex((i) => i.id === s.selected);
+    const cell = cellsFor(s)[index];
+    const item = s.images[index];
+    if (!cell || !item) return null;
+    const rect = canvas.getBoundingClientRect();
+    return { item, index, cellW: cell.w * rect.width, cellH: cell.h * rect.height };
+  };
+  canvas.addEventListener("focus", () => {
+    const s = store.get();
+    if (!s.selected && s.images[0]) store.update({ selected: s.images[0].id });
+    else store.update({}); // redraw with the selection ring
+  });
+  canvas.addEventListener("blur", () => store.update({}));
+  canvas.addEventListener("keydown", (e) => {
+    const current = selectedCell();
+    if (!current) return;
+    const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const move = moves[e.key];
+    if (move) {
+      pan(current.item, move[0], move[1], current.cellW, current.cellH);
+    } else if (e.key === "Enter") {
+      const { images } = store.get();
+      const next = images[(current.index + (e.shiftKey ? images.length - 1 : 1)) % images.length];
+      if (next) store.update({ selected: next.id });
+    } else if (e.key === "Escape") {
+      setFocus(current.item.id, null);
+    } else return;
+    e.preventDefault();
+  });
 }
 
 /* ---------- export, share, copy ---------- */

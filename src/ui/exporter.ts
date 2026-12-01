@@ -1,4 +1,4 @@
-import { toPixelRect } from "../core/geometry";
+import { toPixelRect, type Focus } from "../core/geometry";
 import { exportDecodeSize } from "../core/imports";
 import type { Cell } from "../core/layout";
 import { MIME_TYPES, sizeForLongEdge, type ExportType, type FormatId } from "../core/formats";
@@ -13,6 +13,8 @@ export interface ExportJob {
   images: readonly ImageItem[];
   frameColor: string;
   cornerRadius: number;
+  /** visible part per image index, as in the preview */
+  focus: readonly (Focus | undefined)[];
   format: FormatId;
   longEdge: number;
   type: ExportType;
@@ -52,6 +54,7 @@ export async function renderToBlob(job: ExportJob): Promise<Blob> {
         width,
         height,
         job.cornerRadius,
+        job.focus[cell.index],
       );
       bitmap?.close();
     }

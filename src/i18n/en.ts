@@ -46,7 +46,10 @@ export const en: Dictionary = {
   "color.needImages": "Add photos to get matching colours.",
   "layout.shuffle": "Shuffle layout",
   "preview.empty": "Your collage will appear here.",
-  "preview.label": "Collage preview",
+  "preview.label":
+    "Collage preview. Arrow keys move the visible part of the marked photo, Enter selects the next photo, Escape resets it.",
+  "preview.hint":
+    "Tip: drag a photo in the preview to choose the visible part. Double-click or double-tap resets it.",
   "export.heading": "Export",
   "export.size": "Size (long edge)",
   "export.type": "File type",

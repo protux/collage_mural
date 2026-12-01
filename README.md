@@ -10,6 +10,7 @@ Alles läuft lokal im Browser, es werden keine Fotos hochgeladen.
 - Formate: quadratisch (1:1), Hochformat (4:5), Querformat (3:2)
 - Automatisches Layout mit möglichst wenig Beschnitt, „Neu anordnen“ für Varianten
 - Reihenfolge per Drag & Drop oder Pfeiltasten änderbar
+- Bildausschnitt jedes Fotos per Ziehen (Maus/Finger) oder Tastatur verschiebbar
 - Rahmenfarbe: Klassisch (Weiß, Creme, Grau, Schwarz), passend zu den Fotos berechnet
   (hell, dunkel, Akzent), Palettenfarben aus den Fotos oder eine eigene Farbe
 - Spitze oder abgerundete Ecken, Rahmenbreite einstellbar (bei vielen Fotos automatisch begrenzt)

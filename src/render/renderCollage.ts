@@ -1,4 +1,4 @@
-import { coverSourceRect, toPixelRect } from "../core/geometry";
+import { CENTER, coverSourceRect, toPixelRect, type Focus } from "../core/geometry";
 import type { Cell } from "../core/layout";
 
 export interface RenderImage {
@@ -16,6 +16,8 @@ export interface RenderOptions {
   frameColor: string;
   /** corner radius as fraction of the shorter collage edge; 0 = sharp corners */
   cornerRadius: number;
+  /** visible part per image (same index as `images`); centred if missing */
+  focus?: readonly (Focus | undefined)[];
 }
 
 /** Corner radius used for "rounded" corners, relative to the shorter edge. */
@@ -34,8 +36,11 @@ export type RenderContext = Pick<
   | "arcTo"
   | "closePath"
   | "rect"
+  | "stroke"
 > & {
   fillStyle: CanvasRenderingContext2D["fillStyle"];
+  strokeStyle: CanvasRenderingContext2D["strokeStyle"];
+  lineWidth: number;
   imageSmoothingQuality: ImageSmoothingQuality;
 };
 
@@ -79,10 +84,11 @@ export function drawCell(
   width: number,
   height: number,
   cornerRadius: number,
+  focus: Focus = CENTER,
 ): void {
   const r = toPixelRect(cell, width, height);
   if (r.w <= 0 || r.h <= 0) return;
-  const src = coverSourceRect(img.width, img.height, r.w / r.h);
+  const src = coverSourceRect(img.width, img.height, r.w / r.h, focus);
   ctx.save();
   ctx.imageSmoothingQuality = "high";
   ctx.beginPath();
@@ -97,6 +103,42 @@ export function renderCollage(ctx: RenderContext, o: RenderOptions): void {
   drawBackground(ctx, o.width, o.height, o.frameColor);
   for (const cell of o.cells) {
     const img = o.images[cell.index];
-    if (img) drawCell(ctx, cell, img, o.width, o.height, o.cornerRadius);
+    if (img) drawCell(ctx, cell, img, o.width, o.height, o.cornerRadius, o.focus?.[cell.index]);
   }
+}
+
+/**
+ * Marks a cell as selected (keyboard use in the preview; never part of an export).
+ * A light and a dark ring keep it visible on any photo and frame colour.
+ */
+export function drawSelection(
+  ctx: RenderContext,
+  cell: Cell,
+  width: number,
+  height: number,
+  cornerRadius: number,
+  scale = 1,
+): void {
+  const r = toPixelRect(cell, width, height);
+  if (r.w <= 0 || r.h <= 0) return;
+  const radius = cornerRadius * Math.min(width, height);
+  ctx.save();
+  for (const [color, line, inset] of [
+    ["#111111", 6 * scale, 3 * scale],
+    ["#ffffff", 3 * scale, 3 * scale],
+  ] as const) {
+    ctx.beginPath();
+    roundedRectPath(
+      ctx,
+      r.x + inset,
+      r.y + inset,
+      r.w - 2 * inset,
+      r.h - 2 * inset,
+      Math.max(0, radius - inset),
+    );
+    ctx.strokeStyle = color;
+    ctx.lineWidth = line;
+    ctx.stroke();
+  }
+  ctx.restore();
 }

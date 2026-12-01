@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawCell, renderCollage, type RenderContext } from "./renderCollage";
+import { drawCell, drawSelection, renderCollage, type RenderContext } from "./renderCollage";
 
 function mockContext() {
   const calls: { name: string; args: unknown[] }[] = [];
@@ -19,7 +19,10 @@ function mockContext() {
     arcTo: record("arcTo"),
     closePath: record("closePath"),
     rect: record("rect"),
+    stroke: record("stroke"),
     fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
     imageSmoothingQuality: "low",
   };
   return { ctx, calls, named: (n: string) => calls.filter((c) => c.name === n) };
@@ -100,6 +103,26 @@ describe("renderCollage", () => {
     drawCell(b.ctx, base.cells[1]!, base.images[1]!, 1000, 500, 0.02);
     expect(b.named("drawImage")[0]!.args).toEqual(a.named("drawImage")[0]!.args);
     expect(b.named("arcTo").map((c) => c.args)).toEqual(a.named("arcTo").map((c) => c.args));
+  });
+
+  it("uses the focus to choose the visible part of a photo", () => {
+    const { ctx, named } = mockContext();
+    // image 1 is 800x400 in a 400x400 px cell: window 400x400, may move 0..400
+    renderCollage(ctx, { ...base, cornerRadius: 0, focus: [undefined, { x: 0, y: 0.5 }] });
+    expect(named("drawImage")[0]!.args.slice(1, 5)).toEqual([0, 0, 400, 400]); // image 0: centred
+    expect(named("drawImage")[1]!.args.slice(1, 5)).toEqual([0, 0, 400, 400]); // image 1: left edge
+  });
+
+  it("drawSelection draws two rings inside the cell", () => {
+    const { ctx, named } = mockContext();
+    drawSelection(ctx, base.cells[0]!, 1000, 500, 0);
+    expect(named("stroke")).toHaveLength(2);
+    expect(named("save").length).toBe(named("restore").length);
+    const [x, y, w, h] = named("rect")[0]!.args as number[];
+    expect(x).toBeGreaterThan(100); // inset into the cell (100,50,400,400)
+    expect(x! + w!).toBeLessThan(500);
+    expect(y).toBeGreaterThan(50);
+    expect(y! + h!).toBeLessThan(450);
   });
 
   it("balances save/restore and skips missing images", () => {
