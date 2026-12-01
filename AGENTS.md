@@ -117,5 +117,7 @@ docs/adr/   Architekturentscheidungen.
 
 ## Git
 
+- Das Repository nutzt **SHA-256**-Objekt-IDs (ADR 0015). Actions und Werkzeuge, die
+  mit Commits arbeiten, müssen das unterstützen (`actions/checkout` ab v6.0.3).
 - Kleine, thematisch saubere Commits mit aussagekräftiger Nachricht (Englisch, Imperativ).
 - `dist/`, `node_modules/`, Coverage- und Playwright-Reports werden nicht eingecheckt.
