@@ -1,6 +1,6 @@
 # ADR 0017: Bildausschnitt verschieben (Fokuspunkt)
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR 0018 (Tastaturbelegung)
 - Datum: 2026-12-01
 - Ergänzt: ADR 0004, ADR 0005
 

@@ -97,8 +97,11 @@ docs/adr/   Architekturentscheidungen.
   CSP-Verletzungen. Wer Fehler absichtlich provoziert, ruft `allowErrors()` auf.
 - Testbilder werden im Test per Canvas erzeugt (auch mit EXIF-Ausrichtung), es
   werden keine Binärdateien eingecheckt.
-- Zustand über `data-frame-color` und `data-layout` an der Vorschau prüfen, statt
-  Pixel zu raten.
+- Zustand über `data-frame-color`, `data-layout`, `data-selected` und `data-cells` an
+  der Vorschau prüfen, statt Pixel zu raten.
+- Seiten können durch Layout-Änderungen einmal scrollen (Foto-Bereich erscheint, Scroll
+  Anchoring). Wer prüft, dass eine Eingabe _nicht_ scrollt, nimmt den Referenzwert erst
+  nach `scrollSettled()`.
 - Die Vorschau wird in einem Animation-Frame gezeichnet. Headless WebKit liefert diese
   manchmal nur etwa einmal pro Sekunde. Vor Pixel-Prüfungen deshalb mit
   `expectPreviewDrawn()` (macht `addPhotos()` automatisch) oder `expect.poll` auf den

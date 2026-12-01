@@ -47,9 +47,9 @@ export const en: Dictionary = {
   "layout.shuffle": "Shuffle layout",
   "preview.empty": "Your collage will appear here.",
   "preview.label":
-    "Collage preview. Arrow keys move the visible part of the marked photo, Enter selects the next photo, Escape resets it.",
+    "Collage preview. Arrow keys move the visible part of the selected photo, plus and minus zoom, 0 resets, Enter selects the next photo, Escape ends the selection.",
   "preview.hint":
-    "Tip: drag a photo in the preview to choose the visible part. Double-click or double-tap resets it.",
+    "Tip: click or tap a photo to change its format and zoom. Drag to move the visible part, pinch or Ctrl + scroll to zoom, double-click to reset.",
   "export.heading": "Export",
   "export.size": "Size (long edge)",
   "export.type": "File type",
@@ -66,5 +66,11 @@ export const en: Dictionary = {
   "export.shareReady": "The collage is ready. Tap “Share” once more.",
   "export.shareFailed": "Sharing did not work. Please download the collage instead.",
   "footer.privacyPolicy": "Privacy policy",
+  "photo.title": "Photo {n}",
+  "photo.format": "Format",
+  "photo.original": "Original",
+  "photo.zoom": "Zoom",
+  "photo.reset": "Reset crop",
+  "photo.close": "Done editing",
   "footer.privacy": "Your photos are processed only in this browser and never uploaded.",
 };

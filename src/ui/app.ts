@@ -9,7 +9,16 @@ import {
   type SuggestionId,
 } from "../core/frameColor";
 import { EXPORT_LONG_EDGES, exportFilename, formatAspect, type FormatId } from "../core/formats";
-import { CENTER, panFocus, type Focus } from "../core/geometry";
+import {
+  ASPECT_IDS,
+  ASPECT_PRESETS,
+  clampZoom,
+  DEFAULT_ADJUSTMENT,
+  layoutAspect,
+  parseAspectId,
+  type Adjustment,
+} from "../core/adjust";
+import { CENTER, panFocus, zoomAt, type Focus } from "../core/geometry";
 import { MAX_IMAGES, filterImageFiles, planImport, previewEdge } from "../core/imports";
 import {
   computeLayout,
@@ -96,6 +105,14 @@ function queryDom() {
     preview: $("#preview", HTMLCanvasElement),
     empty: $("#stage-empty", HTMLParagraphElement),
     previewHint: $("#preview-hint", HTMLParagraphElement),
+    photoPanel: $("#photo-panel", HTMLElement),
+    sidebar: $("aside.panel", HTMLElement),
+    photoTitle: $("#photo-title", HTMLHeadingElement),
+    photoClose: $("#photo-close", HTMLButtonElement),
+    photoAspects: $("#photo-aspects", HTMLDivElement),
+    photoZoom: $("#photo-zoom", HTMLInputElement),
+    photoZoomOutput: $("#photo-zoom-output", HTMLOutputElement),
+    photoReset: $("#photo-reset", HTMLButtonElement),
     shuffle: $("#shuffle", HTMLButtonElement),
     exportSize: $("#export-size", HTMLSelectElement),
     exportType: $("#export-type", HTMLSelectElement),
@@ -145,10 +162,14 @@ const colorInfo = memo(
   },
 );
 
-const aspectsOf = (s: AppState) => s.images.map((i) => i.width / i.height);
+const adjOf = (s: AppState, id: string): Adjustment => s.adjust[id] ?? DEFAULT_ADJUSTMENT;
+/** Aspect ratios the layout works with: the photo's own or the chosen preset (ADR 0018). */
+const aspectsOf = (s: AppState) =>
+  s.images.map((i) => layoutAspect(i.width, i.height, adjOf(s, i.id).aspect));
 const gapOf = (s: AppState) => effectiveGap(s.gapPercent / 100, s.images.length);
 /** Inputs that require a new layout search. The frame width is not one of them. */
-const searchKey = (s: AppState) => `${idsKey(s.images)}|${s.format}`;
+const searchKey = (s: AppState) =>
+  `${idsKey(s.images)}|${s.images.map((i) => adjOf(s, i.id).aspect).join(",")}|${s.format}`;
 const avoidFor = (s: AppState) => (s.avoid?.key === searchKey(s) ? s.avoid.signature : "");
 
 const treeFor = memo(
@@ -172,7 +193,8 @@ const cellsFor = memo(
 );
 
 const frameColorOf = (s: AppState) => resolveFrameColor(s.frame, colorInfo(s.images).suggestions);
-const focusList = (s: AppState) => s.images.map((i) => s.focus[i.id]);
+const focusList = (s: AppState) => s.images.map((i) => adjOf(s, i.id).focus);
+const zoomList = (s: AppState) => s.images.map((i) => adjOf(s, i.id).zoom);
 
 function exportJob(s: AppState, type = s.exportType): ExportJob {
   return {
@@ -181,6 +203,7 @@ function exportJob(s: AppState, type = s.exportType): ExportJob {
     frameColor: frameColorOf(s),
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
     focus: focusList(s),
+    zoom: zoomList(s),
     format: s.format,
     longEdge: s.exportEdge,
     type,
@@ -193,7 +216,7 @@ const exportKey = (s: AppState, type = s.exportType) =>
     .map((c) => `${c.x},${c.y},${c.w},${c.h}`)
     .join(
       ";",
-    )}|${idsKey(s.images)}|${JSON.stringify(focusList(s))}|${frameColorOf(s)}|${s.rounded}|${s.format}|${s.exportEdge}|${type}`;
+    )}|${idsKey(s.images)}|${JSON.stringify(s.images.map((i) => adjOf(s, i.id)))}|${frameColorOf(s)}|${s.rounded}|${s.format}|${s.exportEdge}|${type}`;
 
 const status = (error: boolean, ...messages: StatusMessage[]): Status => ({ messages, error });
 
@@ -209,7 +232,7 @@ export function startApp(locale: Locale): void {
   wireThumbs(store, dom);
   wireOptions(store, dom);
   wireExport(store, dom, t);
-  wirePreviewPanning(store, dom);
+  wirePhotoAdjusting(store, dom);
   wireUnloadGuard(store);
 
   let frame = 0;
@@ -225,11 +248,11 @@ export function startApp(locale: Locale): void {
   const render = (s: AppState, prev: AppState | null) => {
     const localeChanged = !prev || prev.locale !== s.locale;
     const imagesChanged = !prev || prev.images !== s.images;
+    const aspectsChanged =
+      !prev || s.images.some((i) => adjOf(s, i.id).aspect !== adjOf(prev, i.id).aspect);
     if (localeChanged) applyTexts(s.locale);
-    if (localeChanged || imagesChanged) {
-      renderThumbs(s, dom, t);
-      renderSwatches(s, dom, t);
-    }
+    if (localeChanged || imagesChanged) renderSwatches(s, dom, t);
+    if (localeChanged || imagesChanged || aspectsChanged) renderThumbs(s, dom, t);
     syncControls(s, dom, t);
     schedulePreview();
   };
@@ -245,8 +268,8 @@ function setImages(store: Store<AppState>, images: ImageItem[]): void {
     return {
       images,
       frame,
-      // forget crops and selection of removed photos
-      focus: Object.fromEntries(Object.entries(s.focus).filter(([id]) => ids.has(id))),
+      // forget adjustments and selection of removed photos
+      adjust: Object.fromEntries(Object.entries(s.adjust).filter(([id]) => ids.has(id))),
       selected: s.selected && ids.has(s.selected) ? s.selected : null,
       ...(frame.kind === "custom" && frame !== s.frame ? { customHex: frame.hex } : {}),
     };
@@ -488,6 +511,9 @@ function renderThumbs(s: AppState, dom: Dom, t: T): void {
       { class: "thumb", draggable: "true", "data-index": String(i), title: img.name },
       el("img", { src: img.thumbUrl, alt: img.name }),
       el("span", { class: "thumb-index", "aria-hidden": "true" }, String(n)),
+      ...(adjOf(s, img.id).aspect !== "original"
+        ? [el("span", { class: "thumb-badge" }, adjOf(s, img.id).aspect)]
+        : []),
       el(
         "div",
         { class: "thumb-actions" },
@@ -634,10 +660,29 @@ function syncControls(s: AppState, dom: Dom, t: T): void {
   dom.exportType.value = s.exportType;
   dom.shuffle.disabled = n < 2;
   dom.previewHint.hidden = n === 0;
+  syncPhotoPanel(s, dom, t);
   dom.download.disabled = n === 0 || s.exporting;
   dom.share.disabled = n === 0 || s.exporting;
   renderStatus(dom.importStatus, s.importStatus, t);
   renderStatus(dom.exportStatus, s.exportStatus, t);
+}
+
+function syncPhotoPanel(s: AppState, dom: Dom, t: T): void {
+  const index = s.images.findIndex((i) => i.id === s.selected);
+  dom.photoPanel.hidden = index < 0;
+  const item = s.images[index];
+  if (!item) return;
+  const a = adjOf(s, item.id);
+  dom.photoTitle.textContent = t("photo.title", { n: index + 1 });
+  dom.photoAspects.querySelectorAll<HTMLInputElement>("input").forEach((i) => {
+    i.checked = i.value === a.aspect;
+  });
+  // keep the slider untouched while it is being dragged, but always when the photo changes
+  if (document.activeElement !== dom.photoZoom || dom.photoPanel.dataset.photo !== item.id)
+    dom.photoZoom.value = String(a.zoom);
+  dom.photoPanel.dataset.photo = item.id;
+  dom.photoZoomOutput.textContent = `${a.zoom.toLocaleString(s.locale, { maximumFractionDigits: 1 })}×`;
+  dom.photoReset.disabled = a.zoom === 1 && a.focus.x === CENTER.x && a.focus.y === CENTER.y;
 }
 
 /* ---------- preview ---------- */
@@ -678,159 +723,293 @@ function drawPreview(s: AppState, dom: Dom): void {
     frameColor,
     cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
     focus: focusList(s),
+    zoom: zoomList(s),
   });
-  // keyboard selection, only while the preview has focus (never exported)
+  // the photo being adjusted (preview only, never exported)
   const selected = s.selected ? s.images.findIndex((i) => i.id === s.selected) : -1;
   const cell = cellsFor(s)[selected];
-  if (cell && document.activeElement === canvas)
-    drawSelection(ctx, cell, width, height, s.rounded ? ROUNDED_RADIUS : 0, dpr);
+  if (cell) drawSelection(ctx, cell, width, height, s.rounded ? ROUNDED_RADIUS : 0, dpr);
   // for e2e tests and debugging
   canvas.dataset.frameColor = frameColor;
-  canvas.dataset.selected = cell && document.activeElement === canvas ? String(selected) : "";
+  canvas.dataset.selected = cell ? String(selected) : "";
+  canvas.dataset.cells = JSON.stringify(
+    cellsFor(s).map((c) => [c.x, c.y, c.w, c.h].map((v) => Math.round(v * 1e4) / 1e4)),
+  );
   const tree = treeFor(s);
   canvas.dataset.layout = tree ? treeSignature(tree) : "";
 }
 
-/* ---------- moving the visible part of a photo (ADR 0017) ---------- */
+/* ---------- adjusting photos: format, zoom, visible part (ADR 0017, 0018) ---------- */
 
 /** Small steps for the arrow keys, large ones with Shift (CSS pixels). */
 const KEY_STEP = 8;
 const KEY_STEP_LARGE = 40;
+const KEY_ZOOM = 1.25;
 const DOUBLE_TAP_MS = 350;
 const TAP_SLOP_PX = 6;
 
-function wirePreviewPanning(store: Store<AppState>, dom: Dom): void {
+/** Safari's non-standard trackpad pinch events. */
+interface GestureEvent extends UIEvent {
+  scale: number;
+  clientX: number;
+  clientY: number;
+}
+
+function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
   const canvas = dom.preview;
 
-  /** Cell under a point (client coordinates), with the cell size in CSS pixels. */
-  const hit = (clientX: number, clientY: number) => {
+  /** Geometry of a photo's cell in client (CSS) pixels. */
+  const cellBox = (s: AppState, index: number) => {
+    const cell = cellsFor(s)[index];
+    const item = s.images[index];
+    if (!cell || !item) return null;
     const rect = canvas.getBoundingClientRect();
-    const nx = (clientX - rect.left) / rect.width;
-    const ny = (clientY - rect.top) / rect.height;
+    return {
+      item,
+      index,
+      left: rect.left + cell.x * rect.width,
+      top: rect.top + cell.y * rect.height,
+      w: cell.w * rect.width,
+      h: cell.h * rect.height,
+    };
+  };
+  type Box = NonNullable<ReturnType<typeof cellBox>>;
+
+  /** Cell under a point (client coordinates). */
+  const hit = (clientX: number, clientY: number): Box | null => {
     const s = store.get();
-    const cell = cellsFor(s).find(
-      (c) => nx >= c.x && nx <= c.x + c.w && ny >= c.y && ny <= c.y + c.h,
+    for (let i = 0; i < s.images.length; i++) {
+      const b = cellBox(s, i);
+      if (
+        b &&
+        clientX >= b.left &&
+        clientX <= b.left + b.w &&
+        clientY >= b.top &&
+        clientY <= b.top + b.h
+      )
+        return b;
+    }
+    return null;
+  };
+  const selectedBox = () => {
+    const s = store.get();
+    return cellBox(
+      s,
+      s.images.findIndex((i) => i.id === s.selected),
     );
-    const item = cell && s.images[cell.index];
-    return cell && item ? { item, cellW: cell.w * rect.width, cellH: cell.h * rect.height } : null;
   };
 
-  const setFocus = (id: string, focus: Focus | null) =>
-    store.update((s) => {
-      const next = { ...s.focus };
-      if (focus) next[id] = focus;
-      else delete next[id];
-      return { focus: next };
+  const adjust = (id: string, change: Partial<Adjustment>) =>
+    store.update((s) => ({ adjust: { ...s.adjust, [id]: { ...adjOf(s, id), ...change } } }));
+  const select = (id: string | null) => {
+    if (store.get().selected !== id) store.update({ selected: id });
+  };
+
+  const panBy = (b: Box, dx: number, dy: number, from = adjOf(store.get(), b.item.id).focus) => {
+    const { zoom } = adjOf(store.get(), b.item.id);
+    adjust(b.item.id, {
+      focus: panFocus(from, dx, dy, b.item.width, b.item.height, b.w, b.h, zoom),
     });
+  };
+  /** Zoom to `to`, keeping the photo point under (clientX, clientY) in place. */
+  const zoomTo = (b: Box, to: number, clientX: number, clientY: number, base?: Adjustment) => {
+    const a = base ?? adjOf(store.get(), b.item.id);
+    const zoom = clampZoom(to);
+    const ax = Math.min(1, Math.max(0, (clientX - b.left) / b.w));
+    const ay = Math.min(1, Math.max(0, (clientY - b.top) / b.h));
+    adjust(b.item.id, {
+      zoom,
+      focus: zoomAt(a.focus, a.zoom, zoom, ax, ay, b.item.width, b.item.height, b.w / b.h),
+    });
+  };
+  const resetView = (id: string) => adjust(id, { focus: CENTER, zoom: 1 });
 
-  const pan = (
-    item: ImageItem,
-    dx: number,
-    dy: number,
-    cellW: number,
-    cellH: number,
-    from?: Focus,
-  ) =>
-    setFocus(
-      item.id,
-      panFocus(
-        from ?? store.get().focus[item.id] ?? CENTER,
-        dx,
-        dy,
-        item.width,
-        item.height,
-        cellW,
-        cellH,
-      ),
-    );
-
-  // Pointer: mouse, touch and pen. The photo follows the pointer.
-  let drag: {
-    pointer: number;
-    item: ImageItem;
-    cellW: number;
-    cellH: number;
-    x: number;
-    y: number;
-    from: Focus;
-    moved: boolean;
-  } | null = null;
+  // ---- pointer: mouse, touch, pen. One pointer drags, two pointers pinch-zoom.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let gesture:
+    | { kind: "drag"; box: Box; pointer: number; x: number; y: number; from: Focus; moved: boolean }
+    | { kind: "pinch"; box: Box; base: Adjustment; dist: number; midX: number; midY: number }
+    | null = null;
   let lastTap: { id: string; time: number } | null = null;
 
+  const startDrag = (box: Box, pointer: number, moved = false) => {
+    const p = pointers.get(pointer);
+    if (!p) return;
+    gesture = {
+      kind: "drag",
+      box,
+      pointer,
+      x: p.x,
+      y: p.y,
+      from: adjOf(store.get(), box.item.id).focus,
+      moved,
+    };
+  };
+  const twoPointers = () => {
+    const [a, b] = [...pointers.values()];
+    return a && b
+      ? {
+          dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+          midX: (a.x + b.x) / 2,
+          midY: (a.y + b.y) / 2,
+        }
+      : null;
+  };
+
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || drag) return;
-    const target = hit(e.clientX, e.clientY);
-    if (!target) return;
+    if (e.button !== 0) return;
+    if (pointers.size === 0) {
+      const box = hit(e.clientX, e.clientY);
+      if (!box) {
+        e.preventDefault(); // no focus change: that would select the first photo again
+        select(null); // click on the frame ends the selection
+        return;
+      }
+      select(box.item.id);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      startDrag(box, e.pointerId);
+    } else if (pointers.size === 1 && gesture) {
+      // second finger: pinch the photo the first finger is on
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const two = twoPointers();
+      if (two)
+        gesture = {
+          kind: "pinch",
+          box: gesture.box,
+          base: adjOf(store.get(), gesture.box.item.id),
+          ...two,
+        };
+    } else return;
     e.preventDefault();
     // Keeps receiving moves when the finger leaves the canvas. Not available for every
-    // pointer (e.g. synthetic ones); dragging still works inside the canvas then.
+    // pointer (e.g. synthetic ones); gestures still work inside the canvas then.
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
       /* ignore */
     }
-    drag = {
-      pointer: e.pointerId,
-      ...target,
-      x: e.clientX,
-      y: e.clientY,
-      from: store.get().focus[target.item.id] ?? CENTER,
-      moved: false,
-    };
     canvas.classList.add("is-panning");
   });
+
   canvas.addEventListener("pointermove", (e) => {
-    if (!drag) {
-      canvas.classList.toggle("can-pan", hit(e.clientX, e.clientY) !== null);
+    if (!pointers.has(e.pointerId)) {
+      if (pointers.size === 0)
+        canvas.classList.toggle("can-pan", hit(e.clientX, e.clientY) !== null);
       return;
     }
-    if (e.pointerId !== drag.pointer) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    if (Math.hypot(dx, dy) > TAP_SLOP_PX) drag.moved = true;
-    // always relative to the start, so rounding errors do not add up
-    pan(drag.item, dx, dy, drag.cellW, drag.cellH, drag.from);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gesture?.kind === "drag" && e.pointerId === gesture.pointer) {
+      const dx = e.clientX - gesture.x;
+      const dy = e.clientY - gesture.y;
+      if (Math.hypot(dx, dy) > TAP_SLOP_PX) gesture.moved = true;
+      // always relative to the start, so rounding errors do not add up
+      panBy(gesture.box, dx, dy, gesture.from);
+    } else if (gesture?.kind === "pinch") {
+      const two = twoPointers();
+      if (!two) return;
+      const g = gesture;
+      zoomTo(g.box, g.base.zoom * (two.dist / g.dist), g.midX, g.midY, g.base);
+      // moving both fingers together also moves the photo
+      panBy(g.box, two.midX - g.midX, two.midY - g.midY, adjOf(store.get(), g.box.item.id).focus);
+      g.base = adjOf(store.get(), g.box.item.id);
+      g.dist = two.dist;
+      g.midX = two.midX;
+      g.midY = two.midY;
+    }
   });
+
   const end = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.pointer) return;
-    const { item, moved } = drag;
-    drag = null;
-    canvas.classList.remove("is-panning");
+    if (!pointers.delete(e.pointerId)) return;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    // pointercancel: the browser took over the gesture (e.g. a system gesture)
-    if (moved || e.type === "pointercancel") {
+    if (gesture?.kind === "pinch") {
+      // one finger left: continue dragging with it; never count a pinch as a tap
+      const [rest] = pointers.keys();
+      if (rest !== undefined) startDrag(gesture.box, rest, true);
+      else gesture = null;
       lastTap = null;
-      return;
+    } else if (gesture?.kind === "drag" && pointers.size === 0) {
+      const { box, moved } = gesture;
+      gesture = null;
+      // pointercancel: the browser took over the gesture (e.g. a system gesture)
+      if (moved || e.type === "pointercancel") lastTap = null;
+      else if (lastTap?.id === box.item.id && e.timeStamp - lastTap.time < DOUBLE_TAP_MS) {
+        // double click / double tap resets zoom and visible part
+        resetView(box.item.id);
+        lastTap = null;
+      } else lastTap = { id: box.item.id, time: e.timeStamp };
     }
-    // double click / double tap resets the photo to the centre
-    if (lastTap && lastTap.id === item.id && e.timeStamp - lastTap.time < DOUBLE_TAP_MS) {
-      setFocus(item.id, null);
-      lastTap = null;
-    } else lastTap = { id: item.id, time: e.timeStamp };
+    if (pointers.size === 0) canvas.classList.remove("is-panning");
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
 
-  // Keyboard: the preview is focusable; arrows move the marked photo, Enter picks the
-  // next one (Shift+Enter the previous one), Escape resets it.
-  const selectedCell = () => {
-    const s = store.get();
-    const index = s.images.findIndex((i) => i.id === s.selected);
-    const cell = cellsFor(s)[index];
-    const item = s.images[index];
-    if (!cell || !item) return null;
-    const rect = canvas.getBoundingClientRect();
-    return { item, index, cellW: cell.w * rect.width, cellH: cell.h * rect.height };
+  // ---- Ctrl + wheel: mouse wheel zoom and trackpad pinch (Chrome, Edge, Firefox).
+  // A plain wheel keeps scrolling the page.
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey) return;
+      const box = hit(e.clientX, e.clientY);
+      if (!box) return;
+      e.preventDefault();
+      select(box.item.id);
+      const delta = Math.max(-50, Math.min(50, e.deltaY * (e.deltaMode === 1 ? 16 : 1)));
+      zoomTo(
+        box,
+        adjOf(store.get(), box.item.id).zoom * Math.exp(-delta * 0.01),
+        e.clientX,
+        e.clientY,
+      );
+    },
+    { passive: false },
+  );
+
+  // ---- Safari trackpad pinch (gesture events); touch pinches use pointer events above.
+  let safari: { box: Box; base: Adjustment; x: number; y: number } | null = null;
+  canvas.addEventListener("gesturestart", (event) => {
+    const e = event as GestureEvent;
+    if (pointers.size > 0) return;
+    const box = hit(e.clientX, e.clientY);
+    if (!box) return;
+    e.preventDefault();
+    select(box.item.id);
+    safari = { box, base: adjOf(store.get(), box.item.id), x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("gesturechange", (event) => {
+    const e = event as GestureEvent;
+    if (!safari) return;
+    e.preventDefault();
+    zoomTo(safari.box, safari.base.zoom * e.scale, safari.x, safari.y, safari.base);
+  });
+  canvas.addEventListener("gestureend", () => {
+    safari = null;
+  });
+
+  // ---- keyboard: the preview is focusable
+  let skipAutoSelect = false;
+  /** Returns the focus to the preview without selecting a photo again. */
+  const focusPreview = () => {
+    skipAutoSelect = true;
+    canvas.focus();
+    skipAutoSelect = false;
   };
   canvas.addEventListener("focus", () => {
+    if (skipAutoSelect) return;
+    // Clicks on the preview never move the focus (pointerdown prevents it), so this is
+    // keyboard focus: start with the first photo.
     const s = store.get();
-    if (!s.selected && s.images[0]) store.update({ selected: s.images[0].id });
-    else store.update({}); // redraw with the selection ring
+    if (!s.selected && s.images[0]) select(s.images[0].id);
   });
-  canvas.addEventListener("blur", () => store.update({}));
   canvas.addEventListener("keydown", (e) => {
-    const current = selectedCell();
-    if (!current) return;
+    const box = selectedBox();
+    const { images } = store.get();
+    if (!box) {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"].includes(e.key)) return;
+      if (!images[0]) return;
+      select(images[0].id); // any navigation key starts with the first photo
+      e.preventDefault();
+      return;
+    }
     const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
     const moves: Record<string, [number, number]> = {
       ArrowLeft: [-step, 0],
@@ -839,16 +1018,84 @@ function wirePreviewPanning(store: Store<AppState>, dom: Dom): void {
       ArrowDown: [0, step],
     };
     const move = moves[e.key];
-    if (move) {
-      pan(current.item, move[0], move[1], current.cellW, current.cellH);
-    } else if (e.key === "Enter") {
-      const { images } = store.get();
-      const next = images[(current.index + (e.shiftKey ? images.length - 1 : 1)) % images.length];
-      if (next) store.update({ selected: next.id });
-    } else if (e.key === "Escape") {
-      setFocus(current.item.id, null);
-    } else return;
+    const centre = (b: Box) => [b.left + b.w / 2, b.top + b.h / 2] as const;
+    const zoom = adjOf(store.get(), box.item.id).zoom;
+    if (move) panBy(box, move[0], move[1]);
+    else if (e.key === "+" || e.key === "=") zoomTo(box, zoom * KEY_ZOOM, ...centre(box));
+    else if (e.key === "-" || e.key === "_") zoomTo(box, zoom / KEY_ZOOM, ...centre(box));
+    else if (e.key === "0") resetView(box.item.id);
+    else if (e.key === "Enter") {
+      const next = images[(box.index + (e.shiftKey ? images.length - 1 : 1)) % images.length];
+      if (next) select(next.id);
+    } else if (e.key === "Escape") select(null);
+    else return;
     e.preventDefault();
+  });
+
+  // ---- photo panel
+  dom.photoAspects.replaceChildren(
+    ...ASPECT_IDS.map((id) => {
+      const input = el("input", { type: "radio", name: "photo-aspect", value: id });
+      const shape = el("i", { class: "shape", "aria-hidden": "true" });
+      const preset = ASPECT_PRESETS[id];
+      if (preset) {
+        const scale = 22 / Math.max(preset[0], preset[1]);
+        shape.style.width = `${Math.round(preset[0] * scale)}px`;
+        shape.style.height = `${Math.round(preset[1] * scale)}px`;
+      } else shape.classList.add("shape-original");
+      const text = el("b", id === "original" ? { "data-i18n": "photo.original" } : {}, id);
+      return el("label", {}, input, el("span", {}, shape, text));
+    }),
+  );
+  dom.photoAspects.addEventListener("change", (e) => {
+    const input = e.target;
+    const id = store.get().selected;
+    if (!(input instanceof HTMLInputElement) || !id) return;
+    const aspect = parseAspectId(input.value);
+    if (aspect) adjust(id, { aspect });
+  });
+  dom.photoZoom.addEventListener("input", () => {
+    const box = selectedBox();
+    if (box) zoomTo(box, Number(dom.photoZoom.value), box.left + box.w / 2, box.top + box.h / 2);
+  });
+  dom.photoReset.addEventListener("click", () => {
+    const id = store.get().selected;
+    if (id) resetView(id);
+  });
+  dom.photoClose.addEventListener("click", () => {
+    select(null);
+    focusPreview();
+  });
+  dom.photoPanel.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    select(null);
+    focusPreview();
+  });
+
+  // Where the panel lives: on wide screens in the sidebar next to the preview (sticky), so
+  // the preview never changes size under the pointer; on phones right below the preview.
+  const wide = window.matchMedia("(min-width: 861px)");
+  const placePanel = () => {
+    if (wide.matches) dom.sidebar.prepend(dom.photoPanel);
+    else dom.previewHint.after(dom.photoPanel);
+  };
+  placePanel();
+  wide.addEventListener("change", placePanel);
+
+  // On a phone the panel may be scrolled away: bring it into view when a photo is picked.
+  // (On larger screens preview and panel stay in view together.)
+  const narrow = window.matchMedia("(max-width: 860px)");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  store.subscribe((s, prev) => {
+    if (!s.selected || s.selected === prev.selected || !narrow.matches) return;
+    requestAnimationFrame(() => {
+      const r = dom.photoPanel.getBoundingClientRect();
+      if (r.bottom > window.innerHeight || r.top < 0)
+        dom.photoPanel.scrollIntoView({
+          block: "nearest",
+          behavior: reducedMotion.matches ? "auto" : "smooth",
+        });
+    });
   });
 }
 

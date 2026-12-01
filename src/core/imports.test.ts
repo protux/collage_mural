@@ -75,6 +75,12 @@ describe("exportDecodeSize", () => {
     expect(exportDecodeSize(800, 600, 2000, 2000)).toEqual({ width: 800, height: 600 });
   });
 
+  it("decodes more pixels for a zoomed-in photo, still never upscaling", () => {
+    // 4000x3000 into a 1000x1000 cell: 1334x1000 at zoom 1, twice that at zoom 2
+    expect(exportDecodeSize(4000, 3000, 1000, 1000, 2)).toEqual({ width: 2667, height: 2000 });
+    expect(exportDecodeSize(4000, 3000, 1000, 1000, 3)).toEqual({ width: 4000, height: 3000 });
+  });
+
   it("covers the cell in both dimensions", () => {
     for (const [w, h, cw, ch] of [
       [4032, 3024, 517, 1203],

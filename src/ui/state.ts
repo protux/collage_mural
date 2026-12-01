@@ -1,5 +1,5 @@
 import type { FrameColorChoice } from "../core/frameColor";
-import type { Focus } from "../core/geometry";
+import type { Adjustment } from "../core/adjust";
 import { DEFAULT_FRAME_COLOR } from "../core/frameColor";
 import type { ExportLongEdge, ExportType, FormatId } from "../core/formats";
 import type { Locale, MessageKey } from "../i18n";
@@ -41,9 +41,9 @@ export interface AppState {
   frame: FrameColorChoice;
   customHex: string;
   seed: number;
-  /** visible part per photo id; missing = centred (ADR 0017) */
-  focus: Readonly<Record<string, Focus>>;
-  /** photo marked for keyboard panning in the preview */
+  /** format, zoom and visible part per photo id; missing = defaults (ADR 0017, 0018) */
+  adjust: Readonly<Record<string, Adjustment>>;
+  /** photo selected for adjusting (preview ring and photo panel) */
   selected: string | null;
   /** layout that "shuffle" moves away from; only applies to the same photos and format */
   avoid: { key: string; signature: string } | null;
@@ -66,7 +66,7 @@ export function initialState(locale: Locale): AppState {
     frame: DEFAULT_FRAME_COLOR,
     customHex: "#c2552d",
     seed: 1,
-    focus: {},
+    adjust: {},
     selected: null,
     avoid: null,
     locale,

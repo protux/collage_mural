@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import {
+  ASPECT_IDS,
+  clampZoom,
+  DEFAULT_ADJUSTMENT,
+  isDefault,
+  layoutAspect,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  parseAspectId,
+} from "./adjust";
+
+describe("aspect presets", () => {
+  it("offers exactly the agreed fixed aspect ratios", () => {
+    expect(ASPECT_IDS).toEqual(["original", "1:1", "4:5", "2:3", "9:16", "5:4", "3:2", "16:9"]);
+  });
+
+  it("uses the photo's own aspect for 'original' and the preset otherwise", () => {
+    expect(layoutAspect(4000, 3000, "original")).toBeCloseTo(4 / 3);
+    expect(layoutAspect(4000, 3000, "2:3")).toBeCloseTo(2 / 3);
+    expect(layoutAspect(4000, 3000, "9:16")).toBeCloseTo(9 / 16);
+    expect(layoutAspect(1000, 3000, "16:9")).toBeCloseTo(16 / 9);
+  });
+
+  it("parses only known ids", () => {
+    expect(parseAspectId("4:5")).toBe("4:5");
+    expect(parseAspectId("original")).toBe("original");
+    for (const bad of ["", "4:6", "toString", "1:1 "]) expect(parseAspectId(bad)).toBeNull();
+  });
+});
+
+describe("zoom", () => {
+  it("is clamped to 1..3 and survives invalid input", () => {
+    expect([MIN_ZOOM, MAX_ZOOM]).toEqual([1, 3]);
+    expect(clampZoom(0.5)).toBe(1);
+    expect(clampZoom(2)).toBe(2);
+    expect(clampZoom(10)).toBe(3);
+    expect(clampZoom(Number.NaN)).toBe(1);
+  });
+});
+
+describe("isDefault", () => {
+  it("detects an untouched photo", () => {
+    expect(isDefault(DEFAULT_ADJUSTMENT)).toBe(true);
+    expect(isDefault({ ...DEFAULT_ADJUSTMENT, zoom: 1.5 })).toBe(false);
+    expect(isDefault({ ...DEFAULT_ADJUSTMENT, aspect: "1:1" })).toBe(false);
+    expect(isDefault({ ...DEFAULT_ADJUSTMENT, focus: { x: 0.2, y: 0.5 } })).toBe(false);
+  });
+});

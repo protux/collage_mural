@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
-import { addPhotos, expect, imageSize, near, pixel, previewSize, test } from "./helpers";
+import {
+  addPhotos,
+  expect,
+  imageSize,
+  near,
+  pixel,
+  previewSize,
+  scrollSettled,
+  test,
+} from "./helpers";
 
 /**
  * One 400x200 photo, left half red, right half blue, filling a square collage without
@@ -76,16 +85,20 @@ test("the visible part can be moved with the keyboard", async ({ page }) => {
   await setup(page);
   await page.locator("#preview").focus();
   await expect(page.locator("#preview")).toHaveAttribute("data-selected", "0");
-  const scrollBefore = await page.evaluate(() => window.scrollY);
+  // selecting scrolls the photo panel into view once (phones); the keys themselves must not
+  await expect(page.locator("#photo-panel")).toBeInViewport({ ratio: 0.5 });
+  const scrollBefore = await scrollSettled(page);
   for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
   await expectRightEdge(page, "#ff0000");
-  await page.keyboard.press("Escape");
-  await expectRightEdge(page, "#0000ff");
   // arrow keys must not scroll the page while the preview has focus
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+  await page.keyboard.press("0"); // resets the visible part
+  await expectRightEdge(page, "#0000ff");
+  await page.keyboard.press("Escape"); // ends the selection
+  await expect(page.locator("#preview")).toHaveAttribute("data-selected", "");
 });
 
-test("Enter switches the marked photo; the mark disappears without focus", async ({ page }) => {
+test("Enter switches the selected photo, Escape ends the selection", async ({ page }) => {
   await page.goto("/");
   await addPhotos(page, [
     { w: 400, h: 200, color: "#ff0000", right: "#0000ff" },
@@ -100,8 +113,13 @@ test("Enter switches the marked photo; the mark disappears without focus", async
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.press("Shift+Enter");
   await expect(preview).toHaveAttribute("data-selected", "2"); // wraps around
-  await page.locator("#shuffle").focus();
+  await expect(page.locator("#photo-title")).toHaveText("Foto 3");
+  await page.keyboard.press("Escape");
   await expect(preview).toHaveAttribute("data-selected", "");
+  await expect(page.locator("#photo-panel")).toBeHidden();
+  // any arrow key starts again with the first photo
+  await page.keyboard.press("ArrowRight");
+  await expect(preview).toHaveAttribute("data-selected", "0");
 });
 
 test("the chosen part survives a new arrangement and removed photos are forgotten", async ({
@@ -133,16 +151,25 @@ test("touch: dragging with a finger moves the photo, not the page", async ({
   const box = (await page.locator("#preview").boundingBox())!;
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
-  const scrollBefore = await page.evaluate(() => window.scrollY);
   const cdp = await page.context().newCDPSession(page);
   const touch = (type: "touchStart" | "touchMove" | "touchEnd", px: number, py: number) =>
     cdp.send("Input.dispatchTouchEvent", {
       type,
       touchPoints: type === "touchEnd" ? [] : [{ x: px, y: py }],
     });
+  // a first tap selects the photo (the panel may scroll into view once)
   await touch("touchStart", x, y);
+  await touch("touchEnd", 0, 0);
+  await expect(page.locator("#preview")).toHaveAttribute("data-selected", "0");
+  await expect(page.locator("#photo-panel")).toBeInViewport({ ratio: 0.5 });
+  const scrollBefore = await scrollSettled(page);
+  const after = (await page.locator("#preview").boundingBox())!;
+  const ax = after.x + after.width / 2;
+  const ay = after.y + after.height / 2;
+  await page.waitForTimeout(400); // not a double tap
+  await touch("touchStart", ax, ay);
   for (let i = 1; i <= 8; i++)
-    await touch("touchMove", x + (box.width * 0.6 * i) / 8, y - (60 * i) / 8);
+    await touch("touchMove", ax + (after.width * 0.6 * i) / 8, ay - (60 * i) / 8);
   await touch("touchEnd", 0, 0);
   await expectRightEdge(page, "#ff0000");
   expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);

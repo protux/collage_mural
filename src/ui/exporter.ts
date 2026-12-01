@@ -15,6 +15,8 @@ export interface ExportJob {
   cornerRadius: number;
   /** visible part per image index, as in the preview */
   focus: readonly (Focus | undefined)[];
+  /** zoom per image index, as in the preview */
+  zoom: readonly (number | undefined)[];
   format: FormatId;
   longEdge: number;
   type: ExportType;
@@ -39,7 +41,8 @@ export async function renderToBlob(job: ExportJob): Promise<Blob> {
       if (!item) continue;
       const px = toPixelRect(cell, width, height);
       if (px.w <= 0 || px.h <= 0) continue;
-      const size = exportDecodeSize(item.width, item.height, px.w, px.h);
+      const zoom = job.zoom[cell.index] ?? 1;
+      const size = exportDecodeSize(item.width, item.height, px.w, px.h, zoom);
       let bitmap: ImageBitmap | null = null;
       try {
         bitmap = await decodeForExport(item, size.width, size.height);
@@ -55,6 +58,7 @@ export async function renderToBlob(job: ExportJob): Promise<Blob> {
         height,
         job.cornerRadius,
         job.focus[cell.index],
+        zoom,
       );
       bitmap?.close();
     }

@@ -6,6 +6,7 @@ import {
   keptFraction,
   panFocus,
   toPixelRect,
+  zoomAt,
 } from "./geometry";
 import { createRng } from "./random";
 
@@ -128,5 +129,59 @@ describe("focus (choosing the visible part of a photo)", () => {
       expect(r.x).toBeGreaterThanOrEqual(-1e-9);
       expect(r.x + r.w).toBeLessThanOrEqual(w + 1e-9);
     }
+  });
+});
+
+describe("zoom (tighter crop inside a cell)", () => {
+  it("shrinks the visible window by the zoom factor around the focus", () => {
+    // 400x200 photo, square cell: window 200x200 at zoom 1, 100x100 at zoom 2
+    expect(coverSourceRect(400, 200, 1, CENTER, 2)).toEqual({ x: 150, y: 50, w: 100, h: 100 });
+    // with zoom there is room to move vertically, too
+    expect(coverSourceRect(400, 200, 1, { x: 0.5, y: 0 }, 2)).toEqual({
+      x: 150,
+      y: 0,
+      w: 100,
+      h: 100,
+    });
+  });
+
+  it("panFocus moves less photo per pixel when zoomed in", () => {
+    const at1 = panFocus(CENTER, 10, 0, 400, 200, 100, 100, 1);
+    const at2 = panFocus(CENTER, 10, 0, 400, 200, 100, 100, 2);
+    expect(0.5 - at2.x).toBeCloseTo((0.5 - at1.x) / 2);
+  });
+
+  it("zoomAt keeps the photo point under the anchor in place (property test)", () => {
+    const rng = createRng(21);
+    for (let i = 0; i < 300; i++) {
+      const w = 200 + rng() * 4000;
+      const h = 200 + rng() * 4000;
+      const aspect = 0.4 + rng() * 2;
+      const from = 1 + rng() * 2;
+      const to = 1 + rng() * 2;
+      const ax = rng();
+      const ay = rng();
+      const focus = effectiveFocus(w, h, aspect, { x: rng(), y: rng() }, from);
+      const before = coverSourceRect(w, h, aspect, focus, from);
+      const next = zoomAt(focus, from, to, ax, ay, w, h, aspect);
+      const after = coverSourceRect(w, h, aspect, next, to);
+      // the anchored photo point, unless clamping at the photo border had to move it
+      const px = before.x + ax * before.w;
+      const py = before.y + ay * before.h;
+      // at a photo border (with floating point tolerance) the anchor may have to move
+      const clampedX = after.x < 1e-6 || Math.abs(after.x + after.w - w) < 1e-6;
+      const clampedY = after.y < 1e-6 || Math.abs(after.y + after.h - h) < 1e-6;
+      if (!clampedX) expect(after.x + ax * after.w).toBeCloseTo(px, 6);
+      if (!clampedY) expect(after.y + ay * after.h).toBeCloseTo(py, 6);
+      expect(after.x).toBeGreaterThanOrEqual(-1e-9);
+      expect(after.x + after.w).toBeLessThanOrEqual(w + 1e-6);
+    }
+  });
+
+  it("zooming out to 1 returns to a reachable focus", () => {
+    const zoomed = zoomAt(CENTER, 1, 3, 0, 0, 400, 200, 1);
+    const back = zoomAt(zoomed, 3, 1, 0.5, 0.5, 400, 200, 1);
+    expect(coverSourceRect(400, 200, 1, back, 1).h).toBe(200);
+    expect(back.y).toBe(0.5);
   });
 });

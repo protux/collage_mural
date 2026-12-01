@@ -113,6 +113,14 @@ describe("renderCollage", () => {
     expect(named("drawImage")[1]!.args.slice(1, 5)).toEqual([0, 0, 400, 400]); // image 1: left edge
   });
 
+  it("uses the zoom to show a smaller part of a photo", () => {
+    const { ctx, named } = mockContext();
+    // image 0 is 400x400 in a 400x400 px cell; zoom 2 shows the middle 200x200
+    renderCollage(ctx, { ...base, cornerRadius: 0, zoom: [2] });
+    expect(named("drawImage")[0]!.args.slice(1, 5)).toEqual([100, 100, 200, 200]);
+    expect(named("drawImage")[1]!.args.slice(1, 5)).toEqual([200, 0, 400, 400]); // zoom 1
+  });
+
   it("drawSelection draws two rings inside the cell", () => {
     const { ctx, named } = mockContext();
     drawSelection(ctx, base.cells[0]!, 1000, 500, 0);

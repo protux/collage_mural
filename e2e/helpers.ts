@@ -193,3 +193,20 @@ export function imageSize(buf: Buffer): { width: number; height: number } {
   }
   throw new Error("unknown image format");
 }
+
+/** Waits until the page stopped scrolling (e.g. after a smooth scrollIntoView). */
+export async function scrollSettled(page: Page): Promise<number> {
+  let last = -1;
+  await expect
+    .poll(
+      async () => {
+        const y = await page.evaluate(() => window.scrollY);
+        const stable = y === last;
+        last = y;
+        return stable;
+      },
+      { intervals: [150] },
+    )
+    .toBe(true);
+  return last;
+}

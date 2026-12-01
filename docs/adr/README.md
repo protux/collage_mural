@@ -13,9 +13,10 @@
 | [0009](0009-deployment-github-pages.md)                 | Deployment auf GitHub Pages                                | angenommen                               |
 | [0010](0010-speicher-export-und-teilen.md)              | Speicherbudget, Export aus Originalen, Teilen und Kopieren | angenommen                               |
 | [0011](0011-layout-lokale-suche-und-fugenbegrenzung.md) | Layout: fugenbewusst, lokale Suche, Fugenbegrenzung        | angenommen                               |
-| [0012](0012-teststrategie-browsermatrix.md)             | Teststrategie: Browsermatrix, Fehlerpfade, Coverage        | angenommen                               |
+| [0012](0012-teststrategie-browsermatrix.md)             | Teststrategie: Browsermatrix, Fehlerpfade, Coverage        | angenommen, ergänzt durch 0016           |
 | [0013](0013-rahmenfarben-praezisierung.md)              | Rahmenfarben: Mindestanteil, stabile Palettenwahl          | angenommen                               |
 | [0014](0014-content-security-policy.md)                 | Content Security Policy                                    | angenommen                               |
 | [0015](0015-git-sha256.md)                              | Git-Repository im SHA-256-Format                           | angenommen                               |
 | [0016](0016-flaky-tests-sind-fehler.md)                 | Flaky Tests lassen die Pipeline scheitern                  | angenommen                               |
-| [0017](0017-bildausschnitt-verschieben.md)              | Bildausschnitt verschieben (Fokuspunkt)                    | angenommen                               |
+| [0017](0017-bildausschnitt-verschieben.md)              | Bildausschnitt verschieben (Fokuspunkt)                    | angenommen, ergänzt durch 0018           |
+| [0018](0018-format-und-zoom-pro-foto.md)                | Festes Format und Zoom pro Foto                            | angenommen                               |

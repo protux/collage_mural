@@ -674,7 +674,8 @@ input[type="range"] {
     box-shadow: 0 10px 18px -14px rgb(40 30 20 / 0.5);
   }
   .has-images .toolbar,
-  .has-images .preview-hint {
+  .has-images .preview-hint,
+  .has-images .photo-panel {
     order: -2;
   }
   .has-images #export-status {
@@ -718,6 +719,96 @@ input[type="range"] {
 
 .preview-hint {
   margin: 0;
+}
+
+/* wide screens: the panel sits at the top of the sidebar and stays visible (see app.ts) */
+.panel > .photo-panel {
+  position: sticky;
+  top: 1rem;
+  z-index: 4;
+  box-shadow: 0 12px 28px -16px rgb(40 30 20 / 0.45);
+}
+
+.panel > .photo-panel .aspect-options {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.panel > .photo-panel .photo-panel-row {
+  grid-template-columns: auto 1fr;
+}
+
+.panel > .photo-panel #photo-reset {
+  grid-column: 1 / -1;
+}
+
+.photo-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.photo-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.photo-panel h3 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.05rem;
+}
+
+.photo-close {
+  border: 1px solid var(--line);
+}
+
+.aspect-options {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+.aspect-options span {
+  min-height: 4rem;
+  justify-content: center;
+  padding-inline: 0.15rem;
+}
+
+.shape-original {
+  width: 22px;
+  height: 22px;
+  border-style: dashed;
+}
+
+.photo-panel-row {
+  display: grid;
+  grid-template-columns: auto minmax(8rem, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.zoom-label {
+  gap: 0.5rem;
+}
+
+.zoom-label output {
+  min-width: 2.5em;
+}
+
+.thumb-badge {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  background: rgb(29 27 24 / 0.75);
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1.3rem;
 }
 
 .stage-empty {
@@ -949,6 +1040,19 @@ select {
 
 /* Must stay after the base toolbar rules. */
 @media (max-width: 860px) {
+  .aspect-options {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .photo-panel {
+    /* keep it visible below the sticky preview when scrolled into view */
+    scroll-margin-top: calc(40svh + 1rem);
+  }
+  .photo-panel-row {
+    grid-template-columns: auto 1fr;
+  }
+  .photo-panel-row #photo-reset {
+    grid-column: 1 / -1;
+  }
   /* compact toolbar: [shuffle] / [size][type] / [download][share] */
   .toolbar,
   .export {

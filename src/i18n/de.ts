@@ -46,9 +46,9 @@ export const de = {
   "layout.shuffle": "Neu anordnen",
   "preview.empty": "Hier erscheint deine Collage.",
   "preview.label":
-    "Vorschau der Collage. Pfeiltasten verschieben den Ausschnitt des markierten Fotos, Enter wählt das nächste Foto, Escape setzt den Ausschnitt zurück.",
+    "Vorschau der Collage. Pfeiltasten verschieben den Ausschnitt des gewählten Fotos, Plus und Minus zoomen, 0 setzt zurück, Enter wählt das nächste Foto, Escape beendet die Auswahl.",
   "preview.hint":
-    "Tipp: Ziehe ein Foto in der Vorschau, um den Ausschnitt zu verschieben. Doppelklick oder Doppeltippen setzt ihn zurück.",
+    "Tipp: Klicke oder tippe auf ein Foto, um Format und Zoom zu ändern. Ziehen verschiebt den Ausschnitt, zwei Finger oder Strg + Mausrad zoomen, Doppelklick setzt zurück.",
   "export.heading": "Exportieren",
   "export.size": "Größe (lange Kante)",
   "export.type": "Dateiformat",
@@ -66,6 +66,12 @@ export const de = {
   "export.shareReady": "Die Collage ist bereit. Tippe noch einmal auf „Teilen“.",
   "export.shareFailed": "Teilen hat nicht geklappt. Lade die Collage stattdessen herunter.",
   "footer.privacyPolicy": "Datenschutzerklärung",
+  "photo.title": "Foto {n}",
+  "photo.format": "Format",
+  "photo.original": "Original",
+  "photo.zoom": "Zoom",
+  "photo.reset": "Ausschnitt zurücksetzen",
+  "photo.close": "Bearbeiten beenden",
   "footer.privacy": "Deine Fotos werden nur in diesem Browser verarbeitet und nie hochgeladen.",
 } as const;
 

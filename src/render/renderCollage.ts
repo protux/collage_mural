@@ -18,6 +18,8 @@ export interface RenderOptions {
   cornerRadius: number;
   /** visible part per image (same index as `images`); centred if missing */
   focus?: readonly (Focus | undefined)[];
+  /** zoom per image (same index as `images`); 1 if missing */
+  zoom?: readonly (number | undefined)[];
 }
 
 /** Corner radius used for "rounded" corners, relative to the shorter edge. */
@@ -85,10 +87,11 @@ export function drawCell(
   height: number,
   cornerRadius: number,
   focus: Focus = CENTER,
+  zoom = 1,
 ): void {
   const r = toPixelRect(cell, width, height);
   if (r.w <= 0 || r.h <= 0) return;
-  const src = coverSourceRect(img.width, img.height, r.w / r.h, focus);
+  const src = coverSourceRect(img.width, img.height, r.w / r.h, focus, zoom);
   ctx.save();
   ctx.imageSmoothingQuality = "high";
   ctx.beginPath();
@@ -103,7 +106,17 @@ export function renderCollage(ctx: RenderContext, o: RenderOptions): void {
   drawBackground(ctx, o.width, o.height, o.frameColor);
   for (const cell of o.cells) {
     const img = o.images[cell.index];
-    if (img) drawCell(ctx, cell, img, o.width, o.height, o.cornerRadius, o.focus?.[cell.index]);
+    if (img)
+      drawCell(
+        ctx,
+        cell,
+        img,
+        o.width,
+        o.height,
+        o.cornerRadius,
+        o.focus?.[cell.index],
+        o.zoom?.[cell.index],
+      );
   }
 }
 

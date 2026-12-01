@@ -46,7 +46,8 @@ export function previewEdge(count: number): number {
  * Size to decode an image of (w, h) at, so that it covers a cell of (cellW, cellH)
  * pixels without upscaling beyond the original.
  */
-export function exportDecodeSize(w: number, h: number, cellW: number, cellH: number) {
-  const scale = Math.min(1, Math.max(cellW / w, cellH / h));
+export function exportDecodeSize(w: number, h: number, cellW: number, cellH: number, zoom = 1) {
+  // a zoomed-in photo shows a smaller part, which needs proportionally more pixels
+  const scale = Math.min(1, Math.max(cellW / w, cellH / h) * Math.max(1, zoom));
   return { width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)) };
 }
