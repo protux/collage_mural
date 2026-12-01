@@ -284,47 +284,48 @@ function renderStatus(node: HTMLElement, st: Status, t: T): void {
 /* ---------- import ---------- */
 
 function wireImport(store: Store<AppState>, dom: Dom): void {
+  // Messages of overlapping imports are collected and shown together, so an import that
+  // finishes later cannot hide the hints of another one (e.g. the photo limit).
+  let batch: StatusMessage[] = [];
+  const note = (m: StatusMessage) => {
+    const key = JSON.stringify(m);
+    if (!batch.some((b) => JSON.stringify(b) === key)) batch.push(m);
+  };
+  const statusFor = (importing: number): Status =>
+    importing > 0
+      ? status(batch.length > 0, { key: "drop.loading" }, ...batch)
+      : batch.length > 0
+        ? status(true, ...batch)
+        : NO_STATUS;
+
   const addFiles = async (files: Iterable<File>) => {
     const candidates = filterImageFiles(files);
     if (candidates.length === 0) return;
     const s = store.get();
+    if (s.importing === 0) batch = []; // a new batch of imports starts
     const plan = planImport({
       existing: s.images.length,
       pending: s.importing,
       offered: candidates.length,
       max: MAX_IMAGES,
     });
+    if (plan.rejected) note({ key: "drop.limit", params: { max: MAX_IMAGES } });
     const accepted = candidates.slice(0, plan.accept);
-    const limitMsg: StatusMessage[] = plan.rejected
-      ? [{ key: "drop.limit", params: { max: MAX_IMAGES } }]
-      : [];
     if (accepted.length === 0) {
-      store.update({ importStatus: status(true, ...limitMsg) });
+      store.update({ importStatus: statusFor(s.importing) });
       return;
     }
-    store.update((st) => ({
-      importing: st.importing + accepted.length,
-      importStatus: status(false, { key: "drop.loading" }),
-    }));
-    const edge = previewEdge(s.images.length + s.importing + accepted.length);
-    const results = await loadImages(accepted, edge);
+    const importing = s.importing + accepted.length;
+    store.update({ importing, importStatus: statusFor(importing) });
+    const results = await loadImages(accepted, previewEdge(s.images.length + importing));
     const loaded: ImageItem[] = [];
     const failed: string[] = [];
     results.forEach((r, i) =>
       r.status === "fulfilled" ? loaded.push(r.value) : failed.push(accepted[i]?.name ?? "?"),
     );
-    const messages = [...limitMsg];
-    if (failed.length) messages.push({ key: "drop.errors", params: { files: failed.join(", ") } });
+    if (failed.length) note({ key: "drop.errors", params: { files: failed.join(", ") } });
     const still = store.get().importing - accepted.length;
-    store.update({
-      importing: still,
-      importStatus:
-        messages.length > 0
-          ? status(true, ...messages)
-          : still > 0
-            ? status(false, { key: "drop.loading" })
-            : NO_STATUS,
-    });
+    store.update({ importing: still, importStatus: statusFor(still) });
     if (loaded.length) setImages(store, [...store.get().images, ...loaded]);
   };
 

@@ -22,12 +22,17 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("accepts at most 40 photos, also with several quick imports", async ({ page }) => {
-  // two imports started at the same time must not exceed the limit together
-  await Promise.all([choosePhotos(page, tiny(30)), choosePhotos(page, tiny(30))]);
-  await expect(page.locator("#import-status")).toContainText("Maximal 40 Fotos");
-  await expect(page.locator("#thumbs li")).toHaveCount(40);
-  await page.waitForTimeout(300);
-  await expect(page.locator("#thumbs li")).toHaveCount(40);
+  // Two imports at the same time must not exceed the limit together. The first one is
+  // slower (larger photos), so the second one, which hits the limit, finishes first.
+  const large = (n: number): Photo[] =>
+    Array.from({ length: n }, (_, i) => ({ w: 1600, h: 1200, color: `hsl(${i * 11} 50% 50%)` }));
+  await Promise.all([choosePhotos(page, large(30)), choosePhotos(page, tiny(30))]);
+  await expect(page.locator("#thumbs li")).toHaveCount(40, { timeout: 20_000 });
+  // final state, after every import finished: the limit hint must still be there
+  await expect(page.locator("#import-status")).not.toContainText("werden geladen");
+  await expect(page.locator("#import-status")).toHaveText(
+    "Maximal 40 Fotos. Weitere wurden ignoriert.",
+  );
 
   // the frame width is limited for many photos, and the UI says so
   await page.locator("#gap").fill("6");
