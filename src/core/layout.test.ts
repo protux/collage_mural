@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   computeLayout,
+  effectiveGap,
   naturalAspect,
   placeTree,
   randomTree,
@@ -38,37 +39,51 @@ function expectValidLayout(cells: Cell[], n: number, aspect: number, gap: number
 }
 
 /**
- * Every cell edge either lies on the inner border or faces another cell exactly one gap
- * away. Together with "no overlaps" this means there are no holes in the collage.
+ * Grow every cell by half a gap on each side. For a hole-free layout with uniform
+ * gaps these grown cells must not overlap and must tile the canvas minus half a gap
+ * of border exactly. (Edges need not line up: T-junctions are fine.)
  */
 function expectNoWastedSpace(cells: Cell[], aspect: number, gap: number) {
   const gx = (gap * Math.min(aspect, 1)) / aspect;
   const gy = gap * Math.min(aspect, 1);
-  const near = (p: number, q: number) => Math.abs(p - q) < 1e-7;
-  const vOverlap = (p: Cell, q: Cell) => p.y < q.y + q.h - 1e-7 && q.y < p.y + p.h - 1e-7;
-  const hOverlap = (p: Cell, q: Cell) => p.x < q.x + q.w - 1e-7 && q.x < p.x + p.w - 1e-7;
-  for (const c of cells) {
-    const others = cells.filter((d) => d !== c);
-    const right =
-      near(c.x + c.w, 1 - gx) || others.some((d) => vOverlap(c, d) && near(d.x, c.x + c.w + gx));
-    const left = near(c.x, gx) || others.some((d) => vOverlap(c, d) && near(d.x + d.w + gx, c.x));
-    const bottom =
-      near(c.y + c.h, 1 - gy) || others.some((d) => hOverlap(c, d) && near(d.y, c.y + c.h + gy));
-    const top = near(c.y, gy) || others.some((d) => hOverlap(c, d) && near(d.y + d.h + gy, c.y));
-    expect({ index: c.index, right, left, bottom, top }).toEqual({
-      index: c.index,
-      right: true,
-      left: true,
-      bottom: true,
-      top: true,
-    });
-  }
+  const grown = cells.map((c) => ({
+    ...c,
+    x: c.x - gx / 2,
+    y: c.y - gy / 2,
+    w: c.w + gx,
+    h: c.h + gy,
+  }));
+  const area = grown.reduce((s, c) => s + c.w * c.h, 0);
+  expect(area).toBeCloseTo((1 - gx) * (1 - gy), 9);
+  for (let i = 0; i < grown.length; i++)
+    for (let j = i + 1; j < grown.length; j++) expect(overlaps(grown[i]!, grown[j]!)).toBe(false);
 }
 
 /** Area covered by cells plus gaps must equal the full canvas for guillotine layouts. */
 function coveredArea(cells: Cell[]): number {
   return cells.reduce((s, c) => s + c.w * c.h, 0);
 }
+
+describe("effectiveGap", () => {
+  it("keeps the gap for few images and caps it for many", () => {
+    expect(effectiveGap(0.06, 4)).toBe(0.06);
+    expect(effectiveGap(0.06, 9)).toBe(0.06);
+    expect(effectiveGap(0.06, 40)).toBeCloseTo(0.25 / (Math.sqrt(40) + 1), 12);
+    expect(effectiveGap(0.02, 40)).toBe(0.02);
+  });
+
+  it("never lets gaps take more than a quarter of an edge in a grid", () => {
+    for (let n = 1; n <= 60; n++) {
+      const g = effectiveGap(0.06, n);
+      expect((Math.sqrt(n) + 1) * g).toBeLessThanOrEqual(0.25 + 1e-12);
+    }
+  });
+
+  it("handles degenerate input", () => {
+    expect(effectiveGap(-1, 5)).toBe(0);
+    expect(effectiveGap(0.05, 0)).toBe(0.05);
+  });
+});
 
 describe("naturalAspect", () => {
   const leaf = (index: number): LayoutTree => ({ kind: "leaf", index });
@@ -186,16 +201,60 @@ describe("computeLayout", () => {
     }
   });
 
-  it("satisfies layout invariants for many random inputs (property test)", () => {
+  it("satisfies layout invariants across the whole UI range (property test)", () => {
+    // UI range: up to MAX_IMAGES photos, frame width 0..6 %
     const rng = createRng(2026);
     for (let run = 0; run < 200; run++) {
-      const n = 1 + Math.floor(rng() * 20);
-      const aspects = Array.from({ length: n }, () => 0.4 + rng() * 2);
+      const n = 1 + Math.floor(rng() * 40);
+      const aspects = Array.from({ length: n }, () => 0.3 + rng() * 3);
       const aspect = [1, 0.8, 1.5][run % 3]!;
-      const gap = rng() * 0.04;
-      const { cells } = computeLayout(aspects, { aspect, gap, seed: run, candidates: 80 });
+      const gap = rng() * 0.06;
+      // Invariants hold for any tree, so a short search is enough here.
+      const { cells } = computeLayout(aspects, {
+        aspect,
+        gap,
+        seed: run,
+        candidates: 30,
+        searchSteps: 10,
+      });
       expectValidLayout(cells, n, aspect, gap);
       expectNoWastedSpace(cells, aspect, gap);
+    }
+  }, 30_000);
+
+  describe("quality for up to 40 photos (property test, ADR 0011)", () => {
+    const REALISTIC = [0.5625, 0.667, 0.75, 1, 1.333, 1.5, 1.778];
+    const cases = [
+      // name, aspect generator, min kept fraction, min area relative to a fair share
+      [
+        "realistic photos",
+        (r: () => number) => REALISTIC[Math.floor(r() * REALISTIC.length)]!,
+        0.55,
+        0.08,
+      ],
+      ["extreme aspect ratios", (r: () => number) => 0.3 + r() * 3, 0.3, 0.03],
+    ] as const;
+    for (const [name, gen, minKept, minArea] of cases) {
+      it(`${name}: no slivers, limited crop`, () => {
+        const rng = createRng(77);
+        for (let run = 0; run < 24; run++) {
+          const n = 2 + Math.floor(rng() * 39);
+          const aspects = Array.from({ length: n }, () => gen(rng));
+          const aspect = [1, 0.8, 1.5][run % 3]!;
+          const gap = effectiveGap([0.02, 0.06][run % 2]!, n);
+          const { cells } = computeLayout(aspects, { aspect, gap, seed: run });
+          for (const c of cells) {
+            const w = c.w * aspect;
+            const a = aspects[c.index]!;
+            const kept = Math.min(a / (w / c.h), w / c.h / a);
+            const label = `n=${n} run=${run} cell=${c.index}`;
+            expect(kept, label).toBeGreaterThan(minKept);
+            expect(c.w * c.h * n, label).toBeGreaterThan(minArea);
+            // never thinner than 2 % of the short edge (about 20 px at 1080 px)
+            expect(Math.min(w, c.h) / Math.min(aspect, 1), label).toBeGreaterThan(0.02);
+          }
+        }
+      }, 30_000);
     }
   });
 
@@ -247,6 +306,21 @@ describe("randomTree", () => {
 describe("scoreCells", () => {
   it("is infinite for degenerate cells", () => {
     expect(scoreCells([{ index: 0, x: 0, y: 0, w: 0, h: 1 }], [1], 1)).toBe(Infinity);
+  });
+
+  it("penalises a photo far below its fair share of the area", () => {
+    const even = [
+      { index: 0, x: 0, y: 0, w: 0.5, h: 1 },
+      { index: 1, x: 0.5, y: 0, w: 0.5, h: 1 },
+    ];
+    const tiny = [
+      { index: 0, x: 0, y: 0, w: 0.95, h: 1 },
+      { index: 1, x: 0.95, y: 0, w: 0.05, h: 1 },
+    ];
+    // aspects chosen so that neither layout crops: only size differs
+    expect(scoreCells(tiny, [0.95, 0.05], 1)).toBeGreaterThan(
+      scoreCells(even, [0.5, 0.5], 1) + 0.5,
+    );
   });
 
   it("penalises crop", () => {

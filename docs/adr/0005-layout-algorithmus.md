@@ -1,6 +1,6 @@
 # ADR 0005: Layout-Algorithmus mit Guillotine-Bäumen und Zufallssuche
 
-- Status: angenommen
+- Status: angenommen, in Teilen ersetzt durch ADR 0011
 - Datum: 2026-12-01
 
 ## Kontext

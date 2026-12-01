@@ -28,6 +28,8 @@ export interface LayoutOptions {
   seed: number;
   /** number of random candidate trees to evaluate */
   candidates?: number;
+  /** hill-climbing steps per start candidate (default grows with the image count) */
+  searchSteps?: number;
   /** signature of a layout to avoid if any alternative exists (used by "shuffle") */
   avoid?: string;
 }
@@ -38,14 +40,30 @@ export interface Layout {
   cost: number;
 }
 
-export const DEFAULT_CANDIDATES = 600;
+export const DEFAULT_CANDIDATES = 150;
+const SEARCH_STARTS = 6;
+const SEARCH_BASE_STEPS = 60;
+const SEARCH_STEPS_PER_IMAGE = 12;
 /** cells whose shorter side is below this fraction of the short collage edge are penalised */
 const MIN_CELL_SIDE = 0.1;
-/** area ratio between the largest and the smallest image that is still fine */
-const MAX_AREA_RATIO = 4;
+/** images smaller than this share of a fair area (total / n) are penalised */
+const MIN_FAIR_SHARE = 0.25;
+const SMALLNESS_WEIGHT = 0.8;
 /** candidates within this cost distance of the best one may be picked for variety */
 const VARIETY_TOLERANCE = 0.03;
 const VARIETY_POOL = 6;
+
+/** At most this share of an edge may be taken by gaps (see ADR 0011). */
+export const MAX_GAP_SHARE = 0.25;
+
+/**
+ * Gap actually used for `n` images: with about sqrt(n) images per row/column there are
+ * sqrt(n) + 1 gaps per edge, which together may take at most MAX_GAP_SHARE.
+ */
+export function effectiveGap(gap: number, n: number): number {
+  const limit = MAX_GAP_SHARE / (Math.sqrt(Math.max(n, 1)) + 1);
+  return Math.max(0, Math.min(gap, limit));
+}
 
 /** Natural aspect ratio of a tree if no image were cropped and gaps were zero. */
 export function naturalAspect(tree: LayoutTree, aspects: readonly number[]): number {
@@ -53,6 +71,51 @@ export function naturalAspect(tree: LayoutTree, aspects: readonly number[]): num
   const a = naturalAspect(tree.a, aspects);
   const b = naturalAspect(tree.b, aspects);
   return tree.dir === "row" ? a + b : 1 / (1 / a + 1 / b);
+}
+
+/**
+ * Natural size of a subtree as a line: width = alpha * height + beta.
+ * Leaves have beta = 0; gaps inside the subtree end up in beta. This lets us split a
+ * rectangle so that, if the overall aspect fits, no image is cropped even with wide gaps.
+ */
+interface SizeLine {
+  alpha: number;
+  beta: number;
+}
+
+function sizeLines(
+  tree: LayoutTree,
+  aspects: readonly number[],
+  g: number,
+  out: Map<LayoutTree, SizeLine>,
+): SizeLine {
+  let line: SizeLine;
+  if (tree.kind === "leaf") {
+    line = { alpha: aspects[tree.index] ?? 1, beta: 0 };
+  } else {
+    const a = sizeLines(tree.a, aspects, g, out);
+    const b = sizeLines(tree.b, aspects, g, out);
+    if (tree.dir === "row") {
+      line = { alpha: a.alpha + b.alpha, beta: a.beta + b.beta + g };
+    } else {
+      // height as a function of width: H(w) = w / alpha - beta / alpha, summed plus gap
+      const m = 1 / a.alpha + 1 / b.alpha;
+      const c = g - a.beta / a.alpha - b.beta / b.alpha;
+      line = { alpha: 1 / m, beta: -c / m };
+    }
+  }
+  out.set(tree, line);
+  return line;
+}
+
+/**
+ * Splits `avail` between two children whose ideal sizes are `ia` and `ib`. The
+ * difference between ideal and available space is shared in proportion to the ideal
+ * sizes, so every image is cropped by about the same factor.
+ */
+function share(avail: number, ia: number, ib: number, fallbackA: number, fallbackB: number) {
+  if (ia > 0 && ib > 0) return (avail * ia) / (ia + ib);
+  return (avail * fallbackA) / (fallbackA + fallbackB);
 }
 
 /** Places a tree into a box of size (aspect x 1) with uniform gaps; returns normalised cells. */
@@ -63,33 +126,41 @@ export function placeTree(
   gap: number,
 ): Cell[] {
   const g = gap * Math.min(aspect, 1);
-  const cells: Cell[] = [];
-  const inner: Rect = { x: g, y: g, w: aspect - 2 * g, h: 1 - 2 * g };
+  const lines = new Map<LayoutTree, SizeLine>();
+  sizeLines(tree, aspects, g, lines);
+  const cells: Cell[] = new Array<Cell>(aspects.length);
+  const inv = 1 / aspect;
+  const width = (node: LayoutTree, h: number) => {
+    const l = lines.get(node)!;
+    return l.alpha * h + l.beta;
+  };
+  const height = (node: LayoutTree, w: number) => {
+    const l = lines.get(node)!;
+    return (w - l.beta) / l.alpha;
+  };
 
   const visit = (node: LayoutTree, r: Rect): void => {
     if (node.kind === "leaf") {
-      cells.push({ index: node.index, ...r });
+      cells[node.index] = { index: node.index, x: r.x * inv, y: r.y, w: r.w * inv, h: r.h };
       return;
     }
-    const na = naturalAspect(node.a, aspects);
-    const nb = naturalAspect(node.b, aspects);
+    const la = lines.get(node.a)!;
+    const lb = lines.get(node.b)!;
     if (node.dir === "row") {
       const avail = Math.max(r.w - g, 0);
-      const wa = (avail * na) / (na + nb);
+      const wa = share(avail, width(node.a, r.h), width(node.b, r.h), la.alpha, lb.alpha);
       visit(node.a, { x: r.x, y: r.y, w: wa, h: r.h });
       visit(node.b, { x: r.x + wa + g, y: r.y, w: avail - wa, h: r.h });
     } else {
       const avail = Math.max(r.h - g, 0);
-      const ha = (avail * (1 / na)) / (1 / na + 1 / nb);
+      const ha = share(avail, height(node.a, r.w), height(node.b, r.w), 1 / la.alpha, 1 / lb.alpha);
       visit(node.a, { x: r.x, y: r.y, w: r.w, h: ha });
       visit(node.b, { x: r.x, y: r.y + ha + g, w: r.w, h: avail - ha });
     }
   };
-  visit(tree, inner);
+  visit(tree, { x: g, y: g, w: aspect - 2 * g, h: 1 - 2 * g });
 
-  return cells
-    .sort((p, q) => p.index - q.index)
-    .map((c) => ({ index: c.index, x: c.x / aspect, y: c.y, w: c.w / aspect, h: c.h }));
+  return cells.filter((c) => c !== undefined);
 }
 
 /** Cost of a placed layout; lower is better. Infinity for degenerate layouts. */
@@ -104,7 +175,6 @@ export function scoreCells(
   let lossSum = 0;
   let maxLoss = 0;
   let minArea = Infinity;
-  let maxArea = 0;
   let thin = 0;
   for (const c of cells) {
     const w = c.w * aspect;
@@ -116,13 +186,13 @@ export function scoreCells(
     lossSum += loss * area;
     maxLoss = Math.max(maxLoss, loss);
     minArea = Math.min(minArea, area);
-    maxArea = Math.max(maxArea, area);
     const side = Math.min(w, h) / short;
     if (side < MIN_CELL_SIDE) thin += (MIN_CELL_SIDE - side) / MIN_CELL_SIDE;
   }
   const meanLoss = lossSum / areaSum;
-  const imbalance = Math.max(0, Math.log(maxArea / minArea) - Math.log(MAX_AREA_RATIO));
-  return meanLoss + 0.5 * maxLoss + 0.15 * imbalance + thin;
+  const fairArea = areaSum / cells.length;
+  const smallness = Math.max(0, Math.log((MIN_FAIR_SHARE * fairArea) / minArea));
+  return meanLoss + 0.5 * maxLoss + SMALLNESS_WEIGHT * smallness + thin;
 }
 
 /**
@@ -158,42 +228,133 @@ export function randomTree(
   };
 }
 
-/** Compact structural signature to deduplicate trees. */
+/** Fast structural hash (FNV-1a style) used to deduplicate candidates during search. */
+function treeHash(tree: LayoutTree): number {
+  let h = 2166136261;
+  const visit = (t: LayoutTree): void => {
+    if (t.kind === "leaf") {
+      h = Math.imul(h ^ (t.index + 7), 16777619);
+      return;
+    }
+    h = Math.imul(h ^ (t.dir === "row" ? 1 : 2), 16777619);
+    visit(t.a);
+    visit(t.b);
+    h = Math.imul(h ^ 3, 16777619);
+  };
+  visit(tree);
+  return h >>> 0;
+}
+
+/** Compact structural signature (stable, human readable), e.g. to avoid a layout. */
 export function treeSignature(tree: LayoutTree): string {
   return tree.kind === "leaf"
     ? String(tree.index)
     : `${tree.dir === "row" ? "R" : "C"}(${treeSignature(tree.a)},${treeSignature(tree.b)})`;
 }
 
+/** Leaf index range [lo, hi] of a subtree (leaves are contiguous in list order). */
+function leafRange(tree: LayoutTree): [number, number] {
+  let lo = tree;
+  while (lo.kind === "split") lo = lo.a;
+  let hi = tree;
+  while (hi.kind === "split") hi = hi.b;
+  return [(lo as { index: number }).index, (hi as { index: number }).index];
+}
+
+function internalNodes(tree: LayoutTree, out: LayoutTree[] = []): LayoutTree[] {
+  if (tree.kind === "split") {
+    out.push(tree);
+    internalNodes(tree.a, out);
+    internalNodes(tree.b, out);
+  }
+  return out;
+}
+
+function replaceNode(tree: LayoutTree, target: LayoutTree, replacement: LayoutTree): LayoutTree {
+  if (tree === target) return replacement;
+  if (tree.kind === "leaf") return tree;
+  const a = replaceNode(tree.a, target, replacement);
+  const b = replaceNode(tree.b, target, replacement);
+  return a === tree.a && b === tree.b ? tree : { ...tree, a, b };
+}
+
+/** Random local change: flip a split, move a split point or regrow a subtree. */
+export function mutateTree(rng: Rng, tree: LayoutTree, aspects: readonly number[]): LayoutTree {
+  const nodes = internalNodes(tree);
+  const node = nodes[randInt(rng, 0, nodes.length - 1)];
+  if (!node || node.kind === "leaf") return tree;
+  const [lo, hi] = leafRange(node);
+  const nodeAspect = naturalAspect(node, aspects);
+  const r = rng();
+  let replacement: LayoutTree;
+  if (r < 0.4) {
+    replacement = { ...node, dir: node.dir === "row" ? "col" : "row" };
+  } else if (r < 0.7) {
+    const k = randInt(rng, lo, hi - 1);
+    const fa = (k - lo + 1) / (hi - lo + 1);
+    const ra = node.dir === "row" ? nodeAspect * fa : nodeAspect / fa;
+    const rb = node.dir === "row" ? nodeAspect * (1 - fa) : nodeAspect / (1 - fa);
+    replacement = {
+      kind: "split",
+      dir: node.dir,
+      a: randomTree(rng, aspects, lo, k, ra),
+      b: randomTree(rng, aspects, k + 1, hi, rb),
+    };
+  } else {
+    replacement = randomTree(rng, aspects, lo, hi, nodeAspect);
+  }
+  return replaceNode(tree, node, replacement);
+}
+
 /**
  * Computes a collage layout for images with the given aspect ratios (width / height).
- * Deterministic for equal inputs and seed.
+ * Deterministic for equal inputs and seed. See ADR 0005 and ADR 0011.
  */
 export function computeLayout(imageAspects: readonly number[], options: LayoutOptions): Layout {
   const { aspect, gap, seed } = options;
   const n = imageAspects.length;
   if (n === 0) return { cells: [], tree: null, cost: 0 };
   const aspects = imageAspects.map((a) => (Number.isFinite(a) && a > 0 ? a : 1));
-
-  if (n === 1) {
-    const tree: LayoutTree = { kind: "leaf", index: 0 };
+  const evaluate = (tree: LayoutTree): Layout => {
     const cells = placeTree(tree, aspects, aspect, gap);
     return { cells, tree, cost: scoreCells(cells, aspects, aspect) };
-  }
+  };
+
+  if (n === 1) return evaluate({ kind: "leaf", index: 0 });
 
   const rng = createRng(seed);
+  // Keyed by a 32-bit hash; a rare collision only means one candidate is skipped.
+  const seen = new Map<number, Layout>();
+  const consider = (tree: LayoutTree): Layout => {
+    const key = treeHash(tree);
+    let layout = seen.get(key);
+    if (!layout) {
+      layout = evaluate(tree);
+      seen.set(key, layout);
+    }
+    return layout;
+  };
+
+  // 1. random, aspect-guided candidates
   const count = Math.max(1, options.candidates ?? DEFAULT_CANDIDATES);
-  const seen = new Map<string, Layout>();
-  for (let i = 0; i < count; i++) {
-    const tree = randomTree(rng, aspects, 0, n - 1, aspect);
-    const sig = treeSignature(tree);
-    if (seen.has(sig)) continue;
-    const cells = placeTree(tree, aspects, aspect, gap);
-    seen.set(sig, { cells, tree, cost: scoreCells(cells, aspects, aspect) });
+  for (let i = 0; i < count; i++) consider(randomTree(rng, aspects, 0, n - 1, aspect));
+
+  // 2. local search (hill climbing) from the best few candidates
+  const starts = [...seen.values()].sort((p, q) => p.cost - q.cost).slice(0, SEARCH_STARTS);
+  const steps = options.searchSteps ?? SEARCH_BASE_STEPS + SEARCH_STEPS_PER_IMAGE * n;
+  for (const start of starts) {
+    let current = start;
+    for (let i = 0; i < steps; i++) {
+      const next = consider(mutateTree(rng, current.tree!, aspects));
+      if (next.cost < current.cost) current = next;
+    }
   }
 
-  if (options.avoid && seen.size > 1) seen.delete(options.avoid);
-  const ranked = [...seen.values()].sort((p, q) => p.cost - q.cost);
+  let ranked = [...seen.values()].sort((p, q) => p.cost - q.cost);
+  if (options.avoid && ranked.length > 1) {
+    const avoid = options.avoid;
+    ranked = ranked.filter((l) => treeSignature(l.tree!) !== avoid);
+  }
   const best = ranked[0];
   if (!best) throw new Error("no layout candidates");
   const pool = ranked.slice(0, VARIETY_POOL).filter((l) => l.cost <= best.cost + VARIETY_TOLERANCE);
