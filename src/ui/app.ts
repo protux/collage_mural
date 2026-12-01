@@ -258,6 +258,9 @@ function applyTexts(locale: Locale): void {
     const key = node.dataset.i18nAria;
     if (isKey(key)) node.setAttribute("aria-label", dict[key]);
   });
+  // The privacy policy exists as a German original and an English translation.
+  const privacy = document.querySelector<HTMLAnchorElement>("#privacy-link");
+  if (privacy) privacy.href = locale === "de" ? "./datenschutz.html" : "./privacy.html";
   document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((node) => {
     const key = node.dataset.i18nTitle;
     if (isKey(key)) node.title = dict[key];

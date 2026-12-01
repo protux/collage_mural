@@ -99,6 +99,15 @@ docs/adr/   Architekturentscheidungen.
 - Zustand über `data-frame-color` und `data-layout` an der Vorschau prüfen, statt
   Pixel zu raten.
 
+## Datenschutzerklärung
+
+- `datenschutz.html` ist maßgeblich, `privacy.html` ist die englische Übersetzung. Beide
+  werden immer gemeinsam geändert.
+- Jede Änderung, die beeinflusst, welche Daten verarbeitet, gespeichert oder übertragen
+  werden, erfordert eine Anpassung beider Seiten und des Datums „Stand“. Beispiele:
+  neue `localStorage`-Schlüssel, externe Ressourcen, Analyse, ein anderes Hosting.
+- Aussagen über GitHub nur mit Beleg aus GitHubs eigener Dokumentation.
+
 ## CSS und CSP
 
 - Media-Query-Blöcke, die Grundregeln überschreiben (Touch, mobile Toolbar), stehen

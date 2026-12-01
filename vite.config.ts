@@ -33,7 +33,13 @@ function cspPlugin(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [cspPlugin()],
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    rollupOptions: {
+      // the app plus the static privacy policy pages (German is authoritative)
+      input: { main: "index.html", datenschutz: "datenschutz.html", privacy: "privacy.html" },
+    },
+  },
   test: {
     include: ["src/**/*.test.ts"],
     // All layers are reported. src/ui is mainly covered by the Playwright tests,

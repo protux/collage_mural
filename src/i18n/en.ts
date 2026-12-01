@@ -62,5 +62,6 @@ export const en: Dictionary = {
   "export.copyFailed": "Copying did not work. Please download the collage instead.",
   "export.shareReady": "The collage is ready. Tap “Share” once more.",
   "export.shareFailed": "Sharing did not work. Please download the collage instead.",
+  "footer.privacyPolicy": "Privacy policy",
   "footer.privacy": "Your photos are processed only in this browser and never uploaded.",
 };

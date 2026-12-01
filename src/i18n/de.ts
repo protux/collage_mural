@@ -62,6 +62,7 @@ export const de = {
   "export.copyFailed": "Kopieren hat nicht geklappt. Lade die Collage stattdessen herunter.",
   "export.shareReady": "Die Collage ist bereit. Tippe noch einmal auf „Teilen“.",
   "export.shareFailed": "Teilen hat nicht geklappt. Lade die Collage stattdessen herunter.",
+  "footer.privacyPolicy": "Datenschutzerklärung",
   "footer.privacy": "Deine Fotos werden nur in diesem Browser verarbeitet und nie hochgeladen.",
 } as const;
 

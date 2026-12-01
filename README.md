@@ -18,6 +18,7 @@ Alles läuft lokal im Browser, es werden keine Fotos hochgeladen.
   die Zwischenablage, wo es keinen Teilen-Dialog gibt (z. B. Linux)
 - Auf dem Smartphone bleibt die Vorschau beim Einstellen sichtbar
 - Deutsch und Englisch
+- [Datenschutzerklärung](datenschutz.html) (englische Übersetzung: [privacy.html](privacy.html))
 
 ## Entwicklung
 
