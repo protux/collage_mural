@@ -73,6 +73,13 @@ export const en: Dictionary = {
   "photo.rotate": "Rotate photo",
   "photo.rotateLeft": "Rotate left",
   "photo.rotateRight": "Rotate right",
+  "photo.size": "Size",
+  "size.small": "Small",
+  "size.normal": "Normal",
+  "size.large": "Large",
+  "size.highlight": "Main photo",
+  "photo.sizeHint":
+    "Targets, not exact sizes: the collage tries to show the photo larger or smaller. There is only one main photo.",
   "photo.reset": "Reset crop",
   "photo.close": "Done editing",
   "footer.privacy": "Your photos are processed only in this browser and never uploaded.",

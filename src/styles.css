@@ -778,6 +778,39 @@ input[type="range"] {
   padding-inline: 0.15rem;
 }
 
+.size-options {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.size-options span {
+  min-height: 3.6rem;
+  justify-content: center;
+}
+
+/* growing squares as a hint of the size level */
+.size-dot {
+  display: block;
+  border: 2px solid currentColor;
+  border-radius: 3px;
+}
+.size-small {
+  width: 9px;
+  height: 9px;
+}
+.size-normal {
+  width: 14px;
+  height: 14px;
+}
+.size-large {
+  width: 19px;
+  height: 19px;
+}
+.size-highlight {
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+}
+
 .shape-original {
   width: 22px;
   height: 22px;
@@ -809,10 +842,15 @@ input[type="range"] {
   min-width: 2.5em;
 }
 
-.thumb-badge {
+.thumb-badges {
   position: absolute;
   right: 4px;
   top: 4px;
+  display: flex;
+  gap: 3px;
+}
+
+.thumb-badge {
   padding: 0 0.35rem;
   border-radius: 999px;
   background: rgb(29 27 24 / 0.75);

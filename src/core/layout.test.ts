@@ -340,6 +340,141 @@ describe("randomTree", () => {
   });
 });
 
+describe("scoreCells with importance weights", () => {
+  it("is exactly the old score when every photo is normal (property test)", () => {
+    const rng = createRng(31);
+    for (let run = 0; run < 200; run++) {
+      const n = 1 + Math.floor(rng() * 15);
+      const aspects = Array.from({ length: n }, () => 0.3 + rng() * 3);
+      const aspect = [1, 0.8, 1.5][run % 3]!;
+      const { cells } = computeLayout(aspects, {
+        aspect,
+        gap: 0.02,
+        seed: run,
+        candidates: 20,
+        searchSteps: 5,
+      });
+      expect(scoreCells(cells, aspects, aspect, Array(n).fill(1))).toBe(
+        scoreCells(cells, aspects, aspect),
+      );
+    }
+  });
+
+  it("prefers giving a large photo about twice the area", () => {
+    // two equal photos side by side vs. 2:1 split; aspects match the cells, so no crop
+    const even = [
+      { index: 0, x: 0, y: 0, w: 0.5, h: 1 },
+      { index: 1, x: 0.5, y: 0, w: 0.5, h: 1 },
+    ];
+    const twoToOne = [
+      { index: 0, x: 0, y: 0, w: 2 / 3, h: 1 },
+      { index: 1, x: 2 / 3, y: 0, w: 1 / 3, h: 1 },
+    ];
+    const large = [2, 1];
+    expect(scoreCells(twoToOne, [2 / 3, 1 / 3], 1, large)).toBeLessThan(
+      scoreCells(even, [0.5, 0.5], 1, large),
+    );
+    // without weights the even split wins (it is not penalised for size at all)
+    expect(scoreCells(even, [0.5, 0.5], 1)).toBeLessThanOrEqual(
+      scoreCells(twoToOne, [2 / 3, 1 / 3], 1),
+    );
+  });
+});
+
+describe("importance levels only push in their own direction", () => {
+  // photo 0 at a quarter of the area (1:3 split) vs. half (1:1), no crop in either
+  const quarter = [
+    { index: 0, x: 0, y: 0, w: 0.25, h: 1 },
+    { index: 1, x: 0.25, y: 0, w: 0.75, h: 1 },
+  ];
+  const half = [
+    { index: 0, x: 0, y: 0, w: 0.5, h: 1 },
+    { index: 1, x: 0.5, y: 0, w: 0.5, h: 1 },
+  ];
+
+  it("a small photo is never pulled up to its target", () => {
+    const small = [0.5, 1];
+    // already smaller than its target: no size penalty compared to having no weights
+    expect(scoreCells(quarter, [0.25, 0.75], 1, small)).toBe(scoreCells(quarter, [0.25, 0.75], 1));
+    // too large for "small": penalised
+    expect(scoreCells(half, [0.5, 0.5], 1, small)).toBeGreaterThan(scoreCells(half, [0.5, 0.5], 1));
+  });
+
+  it("a large photo is pulled up fully but held back only gently above its target", () => {
+    const large = [1, 2];
+    const base = (cells: Cell[], aspects: number[]) => scoreCells(cells, aspects, 1);
+    // photo 1 with three times the area of photo 0: a little more than its target
+    const over = scoreCells(quarter, [0.25, 0.75], 1, large) - base(quarter, [0.25, 0.75]);
+    const under = scoreCells(half, [0.5, 0.5], 1, large) - base(half, [0.5, 0.5]);
+    expect(over).toBeGreaterThan(0);
+    expect(over).toBeLessThan(under / 2);
+    // equal areas are too small for "large": penalised
+    expect(scoreCells(half, [0.5, 0.5], 1, large)).toBeGreaterThan(scoreCells(half, [0.5, 0.5], 1));
+  });
+});
+
+describe("computeLayout with importance weights", () => {
+  /** Area of photo `i` relative to the mean area of the other photos. */
+  const relativeArea = (cells: Cell[], i: number) => {
+    const area = (c: Cell) => c.w * c.h;
+    const others = cells.filter((c) => c.index !== i);
+    return area(cells[i]!) / (others.reduce((s, c) => s + area(c), 0) / others.length);
+  };
+  const REALISTIC = [0.667, 0.75, 1, 1.333, 1.5];
+
+  it("gives a main photo clearly more room (statistical property test, ADR 0020)", () => {
+    const rng = createRng(55);
+    const ratios: number[] = [];
+    for (let run = 0; run < 60; run++) {
+      const n = 4 + Math.floor(rng() * 13);
+      const aspects = Array.from(
+        { length: n },
+        () => REALISTIC[Math.floor(rng() * REALISTIC.length)]!,
+      );
+      const main = Math.floor(rng() * n);
+      const weights = aspects.map((_, i) => (i === main ? 3.5 : 1));
+      const aspect = [1, 0.8, 1.5][run % 3]!;
+      const { cells } = computeLayout(aspects, { aspect, gap: 0.02, seed: run, weights });
+      expectValidLayout(cells, n, aspect, 0.02);
+      ratios.push(relativeArea(cells, main));
+    }
+    ratios.sort((a, b) => a - b);
+    const median = ratios[Math.floor(ratios.length / 2)]!;
+    expect(median).toBeGreaterThan(2.2);
+    // nearly always at least noticeably larger than the others
+    expect(ratios.filter((r) => r > 1.4).length / ratios.length).toBeGreaterThan(0.9);
+  }, 30_000);
+
+  it("gives a small photo less room", () => {
+    const rng = createRng(56);
+    const ratios: number[] = [];
+    for (let run = 0; run < 40; run++) {
+      const n = 4 + Math.floor(rng() * 9);
+      const aspects = Array.from(
+        { length: n },
+        () => REALISTIC[Math.floor(rng() * REALISTIC.length)]!,
+      );
+      const small = Math.floor(rng() * n);
+      const weights = aspects.map((_, i) => (i === small ? 0.5 : 1));
+      const { cells } = computeLayout(aspects, { aspect: 1, gap: 0.02, seed: run, weights });
+      ratios.push(relativeArea(cells, small));
+    }
+    ratios.sort((a, b) => a - b);
+    expect(ratios[Math.floor(ratios.length / 2)]!).toBeLessThan(0.85);
+  }, 30_000);
+
+  it("keeps crop low for the other photos when one is the main photo", () => {
+    const aspects = [1.5, 1.5, 0.667, 0.667, 1, 1.333];
+    const weights = [3.5, 1, 1, 1, 1, 1];
+    const { cells } = computeLayout(aspects, { aspect: 1, gap: 0.02, seed: 1, weights });
+    for (const c of cells) {
+      const cellAspect = c.w / c.h;
+      const a = aspects[c.index]!;
+      expect(Math.min(a / cellAspect, cellAspect / a)).toBeGreaterThan(0.6);
+    }
+  });
+});
+
 describe("scoreCells", () => {
   it("is infinite for degenerate cells", () => {
     expect(scoreCells([{ index: 0, x: 0, y: 0, w: 0, h: 1 }], [1], 1)).toBe(Infinity);

@@ -204,6 +204,43 @@
             <legend data-i18n="photo.format">Format</legend>
             <div class="segmented aspect-options" id="photo-aspects"></div>
           </fieldset>
+          <fieldset class="field">
+            <legend data-i18n="photo.size">Größe</legend>
+            <div class="segmented size-options" id="photo-sizes">
+              <label>
+                <input type="radio" name="photo-size" value="small" autocomplete="off" />
+                <span
+                  ><i class="size-dot size-small" aria-hidden="true"></i
+                  ><b data-i18n="size.small">Klein</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="photo-size" value="normal" autocomplete="off" />
+                <span
+                  ><i class="size-dot size-normal" aria-hidden="true"></i
+                  ><b data-i18n="size.normal">Normal</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="photo-size" value="large" autocomplete="off" />
+                <span
+                  ><i class="size-dot size-large" aria-hidden="true"></i
+                  ><b data-i18n="size.large">Groß</b></span
+                >
+              </label>
+              <label>
+                <input type="radio" name="photo-size" value="highlight" autocomplete="off" />
+                <span
+                  ><i class="size-dot size-highlight" aria-hidden="true"></i
+                  ><b data-i18n="size.highlight">Hauptfoto</b></span
+                >
+              </label>
+            </div>
+            <p class="hint" data-i18n="photo.sizeHint">
+              Richtwerte: Die Collage versucht, das Foto entsprechend größer oder kleiner zu zeigen.
+              Es gibt nur ein Hauptfoto.
+            </p>
+          </fieldset>
           <div class="photo-rotate" role="group" data-i18n-aria="photo.rotate">
             <button type="button" class="button button-secondary" id="photo-rotate-left">
               <span aria-hidden="true">↺</span>

@@ -73,6 +73,13 @@ export const de = {
   "photo.rotate": "Foto drehen",
   "photo.rotateLeft": "Nach links drehen",
   "photo.rotateRight": "Nach rechts drehen",
+  "photo.size": "Größe",
+  "size.small": "Klein",
+  "size.normal": "Normal",
+  "size.large": "Groß",
+  "size.highlight": "Hauptfoto",
+  "photo.sizeHint":
+    "Richtwerte: Die Collage versucht, das Foto entsprechend größer oder kleiner zu zeigen. Es gibt nur ein Hauptfoto.",
   "photo.reset": "Ausschnitt zurücksetzen",
   "photo.close": "Bearbeiten beenden",
   "footer.privacy": "Deine Fotos werden nur in diesem Browser verarbeitet und nie hochgeladen.",

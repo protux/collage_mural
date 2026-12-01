@@ -16,7 +16,11 @@ import {
   DEFAULT_ADJUSTMENT,
   layoutAspect,
   parseAspectId,
+  parseSizeId,
+  sizeWeight,
+  withSize,
   type Adjustment,
+  type SizeId,
 } from "../core/adjust";
 import { CENTER, panFocus, zoomAt, type Focus } from "../core/geometry";
 import { rotatedSize, rotateFocus, turn } from "../core/rotation";
@@ -111,6 +115,7 @@ function queryDom() {
     photoTitle: $("#photo-title", HTMLHeadingElement),
     photoClose: $("#photo-close", HTMLButtonElement),
     photoAspects: $("#photo-aspects", HTMLDivElement),
+    photoSizes: $("#photo-sizes", HTMLDivElement),
     photoZoom: $("#photo-zoom", HTMLInputElement),
     photoZoomOutput: $("#photo-zoom-output", HTMLOutputElement),
     photoReset: $("#photo-reset", HTMLButtonElement),
@@ -178,7 +183,14 @@ const aspectsOf = (s: AppState) =>
 const gapOf = (s: AppState) => effectiveGap(s.gapPercent / 100, s.images.length);
 /** Inputs that require a new layout search. The frame width is not one of them. */
 const searchKey = (s: AppState) =>
-  `${idsKey(s.images)}|${s.images.map((i) => `${adjOf(s, i.id).aspect}@${adjOf(s, i.id).rotation}`).join(",")}|${s.format}`;
+  `${idsKey(s.images)}|${s.images
+    .map((i) => {
+      const a = adjOf(s, i.id);
+      return `${a.aspect}@${a.rotation}@${a.size}`;
+    })
+    .join(",")}|${s.format}`;
+/** Target area per photo from its importance level (ADR 0020). */
+const weightsOf = (s: AppState) => s.images.map((i) => sizeWeight(adjOf(s, i.id).size));
 const avoidFor = (s: AppState) => (s.avoid?.key === searchKey(s) ? s.avoid.signature : "");
 
 const treeFor = memo(
@@ -189,6 +201,7 @@ const treeFor = memo(
       gap: gapOf(s),
       seed: s.seed,
       avoid: avoidFor(s),
+      weights: weightsOf(s),
     }).tree,
 );
 
@@ -264,7 +277,8 @@ export function startApp(locale: Locale): void {
       s.images.some(
         (i) =>
           adjOf(s, i.id).aspect !== adjOf(prev, i.id).aspect ||
-          adjOf(s, i.id).rotation !== adjOf(prev, i.id).rotation,
+          adjOf(s, i.id).rotation !== adjOf(prev, i.id).rotation ||
+          adjOf(s, i.id).size !== adjOf(prev, i.id).size,
       );
     if (localeChanged) applyTexts(s.locale);
     if (localeChanged || imagesChanged) renderSwatches(s, dom, t);
@@ -502,6 +516,30 @@ function wireThumbs(store: Store<AppState>, dom: Dom): void {
   });
 }
 
+const SIZE_SYMBOLS: Record<SizeId, string> = { small: "−", normal: "", large: "+", highlight: "★" };
+const SIZE_LABELS: Record<SizeId, MessageKey> = {
+  small: "size.small",
+  normal: "size.normal",
+  large: "size.large",
+  highlight: "size.highlight",
+};
+
+/** Small labels on a thumbnail: chosen format and importance level. */
+function thumbBadges(s: AppState, img: ImageItem, t: T): HTMLElement {
+  const a = adjOf(s, img.id);
+  const badges: HTMLElement[] = [];
+  if (a.aspect !== "original") badges.push(el("span", { class: "thumb-badge" }, a.aspect));
+  if (a.size !== "normal")
+    badges.push(
+      el(
+        "span",
+        { class: "thumb-badge thumb-size", title: t(SIZE_LABELS[a.size]), "data-size": a.size },
+        SIZE_SYMBOLS[a.size],
+      ),
+    );
+  return el("span", { class: "thumb-badges" }, ...badges);
+}
+
 function thumbImage(img: ImageItem, rotation: number): HTMLImageElement {
   const node = el("img", { src: img.thumbUrl, alt: img.name });
   // the square thumbnail of the centre turns along with the photo (CSSOM: allowed by the CSP)
@@ -534,9 +572,7 @@ function renderThumbs(s: AppState, dom: Dom, t: T): void {
       { class: "thumb", draggable: "true", "data-index": String(i), title: img.name },
       thumbImage(img, adjOf(s, img.id).rotation),
       el("span", { class: "thumb-index", "aria-hidden": "true" }, String(n)),
-      ...(adjOf(s, img.id).aspect !== "original"
-        ? [el("span", { class: "thumb-badge" }, adjOf(s, img.id).aspect)]
-        : []),
+      thumbBadges(s, img, t),
       el(
         "div",
         { class: "thumb-actions" },
@@ -697,6 +733,9 @@ function syncPhotoPanel(s: AppState, dom: Dom, t: T): void {
   if (!item) return;
   const a = adjOf(s, item.id);
   dom.photoTitle.textContent = t("photo.title", { n: index + 1 });
+  dom.photoSizes.querySelectorAll<HTMLInputElement>("input").forEach((i) => {
+    i.checked = i.value === a.size;
+  });
   dom.photoAspects.querySelectorAll<HTMLInputElement>("input").forEach((i) => {
     i.checked = i.value === a.aspect;
   });
@@ -1078,6 +1117,14 @@ function wirePhotoAdjusting(store: Store<AppState>, dom: Dom): void {
       return el("label", {}, input, el("span", {}, shape, text));
     }),
   );
+  dom.photoSizes.addEventListener("change", (e) => {
+    const input = e.target;
+    const id = store.get().selected;
+    if (!(input instanceof HTMLInputElement) || !id) return;
+    const size = parseSizeId(input.value);
+    // only one main photo: withSize turns a previous one into a normal photo
+    if (size) store.update((st) => ({ adjust: withSize(st.adjust, id, size) }));
+  });
   dom.photoAspects.addEventListener("change", (e) => {
     const input = e.target;
     const id = store.get().selected;

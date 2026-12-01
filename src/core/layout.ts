@@ -32,6 +32,8 @@ export interface LayoutOptions {
   searchSteps?: number;
   /** signature of a layout to avoid if any alternative exists (used by "shuffle") */
   avoid?: string;
+  /** target area per image relative to a normal one (1); importance levels, ADR 0020 */
+  weights?: readonly number[];
 }
 
 export interface Layout {
@@ -49,6 +51,10 @@ const MIN_CELL_SIDE = 0.1;
 /** images smaller than this share of a fair area (total / n) are penalised */
 const MIN_FAIR_SHARE = 0.25;
 const SMALLNESS_WEIGHT = 0.8;
+/** pull of photos with a non-normal importance level towards their target area */
+const SIZE_WEIGHT = 0.5;
+/** relative pull back for photos that grew beyond their (larger) target */
+const OVERSHOOT_WEIGHT = 0.35;
 /** candidates within this cost distance of the best one may be picked for variety */
 const VARIETY_TOLERANCE = 0.03;
 const VARIETY_POOL = 6;
@@ -168,13 +174,14 @@ export function scoreCells(
   cells: readonly Cell[],
   aspects: readonly number[],
   aspect: number,
+  weights?: readonly number[],
 ): number {
   if (cells.length === 0) return 0;
+  const weightOf = (i: number) => weights?.[i] ?? 1;
   const short = Math.min(aspect, 1);
   let areaSum = 0;
   let lossSum = 0;
   let maxLoss = 0;
-  let minArea = Infinity;
   let thin = 0;
   for (const c of cells) {
     const w = c.w * aspect;
@@ -185,14 +192,33 @@ export function scoreCells(
     areaSum += area;
     lossSum += loss * area;
     maxLoss = Math.max(maxLoss, loss);
-    minArea = Math.min(minArea, area);
     const side = Math.min(w, h) / short;
     if (side < MIN_CELL_SIDE) thin += (MIN_CELL_SIDE - side) / MIN_CELL_SIDE;
   }
   const meanLoss = lossSum / areaSum;
-  const fairArea = areaSum / cells.length;
-  const smallness = Math.max(0, Math.log((MIN_FAIR_SHARE * fairArea) / minArea));
-  return meanLoss + 0.5 * maxLoss + SMALLNESS_WEIGHT * smallness + thin;
+  // Target area per photo: its share of the total by weight. With all weights 1 this is
+  // the fair share, and the score is exactly the one without weights.
+  let weightSum = 0;
+  for (const c of cells) weightSum += weightOf(c.index);
+  let smallness = 0;
+  let sizeDeviation = 0;
+  let adjusted = 0;
+  for (const c of cells) {
+    const area = c.w * aspect * c.h;
+    const target = (areaSum * weightOf(c.index)) / weightSum;
+    smallness = Math.max(smallness, Math.log((MIN_FAIR_SHARE * target) / area));
+    const w = weightOf(c.index);
+    if (w !== 1) {
+      // "small" never pulls a photo up to its target (ADR 0020). "large" and the main
+      // photo are pulled up fully, and held back only gently when they grow beyond it,
+      // so that the levels stay distinguishable.
+      const ratio = Math.log(area / target);
+      sizeDeviation += w < 1 ? Math.max(0, ratio) : ratio < 0 ? -ratio : OVERSHOOT_WEIGHT * ratio;
+      adjusted++;
+    }
+  }
+  const sizeTerm = adjusted > 0 ? SIZE_WEIGHT * (sizeDeviation / adjusted) : 0;
+  return meanLoss + 0.5 * maxLoss + SMALLNESS_WEIGHT * smallness + sizeTerm + thin;
 }
 
 /**
@@ -205,6 +231,7 @@ export function randomTree(
   lo: number,
   hi: number,
   rectAspect: number,
+  weights?: readonly number[],
 ): LayoutTree {
   if (lo === hi) return { kind: "leaf", index: lo };
   const n = hi - lo + 1;
@@ -212,19 +239,25 @@ export function randomTree(
   const pRow = (rectAspect * rectAspect) / (rectAspect * rectAspect + 1);
   const dir: SplitDirection = rng() < 0.15 + 0.7 * pRow ? "row" : "col";
   // Prefer balanced splits, but allow everything.
-  const weights = Array.from({ length: n - 1 }, (_, i) => {
+  const splitChances = Array.from({ length: n - 1 }, (_, i) => {
     const left = i + 1;
     return 1 + Math.min(left, n - left);
   });
-  const k = lo + pickWeighted(rng, weights);
-  const fa = (k - lo + 1) / n;
+  const k = lo + pickWeighted(rng, splitChances);
+  // expected share of the area: by importance weight (without weights: by count)
+  const sum = (from: number, to: number) => {
+    let total = 0;
+    for (let i = from; i <= to; i++) total += weights?.[i] ?? 1;
+    return total;
+  };
+  const fa = sum(lo, k) / sum(lo, hi);
   const aspectA = dir === "row" ? rectAspect * fa : rectAspect / fa;
   const aspectB = dir === "row" ? rectAspect * (1 - fa) : rectAspect / (1 - fa);
   return {
     kind: "split",
     dir,
-    a: randomTree(rng, aspects, lo, k, aspectA),
-    b: randomTree(rng, aspects, k + 1, hi, aspectB),
+    a: randomTree(rng, aspects, lo, k, aspectA, weights),
+    b: randomTree(rng, aspects, k + 1, hi, aspectB, weights),
   };
 }
 
@@ -295,7 +328,12 @@ function replaceNode(tree: LayoutTree, target: LayoutTree, replacement: LayoutTr
 }
 
 /** Random local change: flip a split, move a split point or regrow a subtree. */
-export function mutateTree(rng: Rng, tree: LayoutTree, aspects: readonly number[]): LayoutTree {
+export function mutateTree(
+  rng: Rng,
+  tree: LayoutTree,
+  aspects: readonly number[],
+  weights?: readonly number[],
+): LayoutTree {
   const nodes = internalNodes(tree);
   const node = nodes[randInt(rng, 0, nodes.length - 1)];
   if (!node || node.kind === "leaf") return tree;
@@ -313,11 +351,11 @@ export function mutateTree(rng: Rng, tree: LayoutTree, aspects: readonly number[
     replacement = {
       kind: "split",
       dir: node.dir,
-      a: randomTree(rng, aspects, lo, k, ra),
-      b: randomTree(rng, aspects, k + 1, hi, rb),
+      a: randomTree(rng, aspects, lo, k, ra, weights),
+      b: randomTree(rng, aspects, k + 1, hi, rb, weights),
     };
   } else {
-    replacement = randomTree(rng, aspects, lo, hi, nodeAspect);
+    replacement = randomTree(rng, aspects, lo, hi, nodeAspect, weights);
   }
   return replaceNode(tree, node, replacement);
 }
@@ -333,7 +371,7 @@ export function computeLayout(imageAspects: readonly number[], options: LayoutOp
   const aspects = imageAspects.map((a) => (Number.isFinite(a) && a > 0 ? a : 1));
   const evaluate = (tree: LayoutTree): Layout => {
     const cells = placeTree(tree, aspects, aspect, gap);
-    return { cells, tree, cost: scoreCells(cells, aspects, aspect) };
+    return { cells, tree, cost: scoreCells(cells, aspects, aspect, options.weights) };
   };
 
   if (n === 1) return evaluate({ kind: "leaf", index: 0 });
@@ -353,7 +391,8 @@ export function computeLayout(imageAspects: readonly number[], options: LayoutOp
 
   // 1. random, aspect-guided candidates
   const count = Math.max(1, options.candidates ?? DEFAULT_CANDIDATES);
-  for (let i = 0; i < count; i++) consider(randomTree(rng, aspects, 0, n - 1, aspect));
+  for (let i = 0; i < count; i++)
+    consider(randomTree(rng, aspects, 0, n - 1, aspect, options.weights));
 
   // 2. local search (hill climbing) from the best few candidates
   const starts = [...seen.values()].sort((p, q) => p.cost - q.cost).slice(0, SEARCH_STARTS);
@@ -361,7 +400,7 @@ export function computeLayout(imageAspects: readonly number[], options: LayoutOp
   for (const start of starts) {
     let current = start;
     for (let i = 0; i < steps; i++) {
-      const next = consider(mutateTree(rng, current.tree!, aspects));
+      const next = consider(mutateTree(rng, current.tree!, aspects, options.weights));
       if (next.cost < current.cost) current = next;
     }
   }
