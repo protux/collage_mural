@@ -228,28 +228,44 @@ export function randomTree(
   };
 }
 
-/** Fast structural hash (FNV-1a style) used to deduplicate candidates during search. */
+/**
+ * Operands of a split in canonical form: nested splits in the same direction are
+ * flattened, because R(a,R(b,c)) and R(R(a,b),c) show the same arrangement.
+ */
+function operands(tree: LayoutTree & { kind: "split" }, out: LayoutTree[] = []): LayoutTree[] {
+  for (const child of [tree.a, tree.b]) {
+    if (child.kind === "split" && child.dir === tree.dir) operands(child, out);
+    else out.push(child);
+  }
+  return out;
+}
+
+/** Fast canonical hash (FNV-1a style) used to deduplicate candidates during search. */
 function treeHash(tree: LayoutTree): number {
   let h = 2166136261;
+  const mix = (v: number) => {
+    h = Math.imul(h ^ v, 16777619);
+  };
   const visit = (t: LayoutTree): void => {
     if (t.kind === "leaf") {
-      h = Math.imul(h ^ (t.index + 7), 16777619);
+      mix(t.index + 7);
       return;
     }
-    h = Math.imul(h ^ (t.dir === "row" ? 1 : 2), 16777619);
-    visit(t.a);
-    visit(t.b);
-    h = Math.imul(h ^ 3, 16777619);
+    mix(t.dir === "row" ? 1 : 2);
+    for (const child of operands(t)) visit(child);
+    mix(3);
   };
   visit(tree);
   return h >>> 0;
 }
 
-/** Compact structural signature (stable, human readable), e.g. to avoid a layout. */
+/**
+ * Canonical signature, e.g. "R(0,C(1,2),3)". Trees with the same signature show the
+ * same arrangement. Used to avoid the current layout when shuffling.
+ */
 export function treeSignature(tree: LayoutTree): string {
-  return tree.kind === "leaf"
-    ? String(tree.index)
-    : `${tree.dir === "row" ? "R" : "C"}(${treeSignature(tree.a)},${treeSignature(tree.b)})`;
+  if (tree.kind === "leaf") return String(tree.index);
+  return `${tree.dir === "row" ? "R" : "C"}(${operands(tree).map(treeSignature).join(",")})`;
 }
 
 /** Leaf index range [lo, hi] of a subtree (leaves are contiguous in list order). */

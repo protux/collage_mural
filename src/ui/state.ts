@@ -1,33 +1,55 @@
 import type { FrameColorChoice } from "../core/frameColor";
 import { DEFAULT_FRAME_COLOR } from "../core/frameColor";
 import type { ExportLongEdge, ExportType, FormatId } from "../core/formats";
-import type { Locale } from "../i18n";
+import type { Locale, MessageKey } from "../i18n";
 
 export interface ImageItem {
   id: string;
   name: string;
-  bitmap: ImageBitmap;
+  /** original file; export decodes it again at the size it needs (ADR 0010) */
+  file: File;
+  /** oriented size of the original */
   width: number;
   height: number;
+  /** downscaled bitmap for the preview */
+  preview: ImageBitmap;
   thumbUrl: string;
   /** small RGBA sample for colour analysis */
   sample: Uint8ClampedArray;
 }
 
+/** A translatable message; translated when rendered, so it follows language changes. */
+export interface StatusMessage {
+  key: MessageKey;
+  params?: Record<string, string | number>;
+}
+
+export interface Status {
+  messages: StatusMessage[];
+  error: boolean;
+}
+
+export const NO_STATUS: Status = { messages: [], error: false };
+
 export interface AppState {
   images: ImageItem[];
   format: FormatId;
   rounded: boolean;
-  /** gap in percent of the shorter collage edge */
+  /** gap in percent of the shorter collage edge, as chosen by the user */
   gapPercent: number;
   frame: FrameColorChoice;
   customHex: string;
   seed: number;
-  /** layout signature that "shuffle" should move away from */
-  avoidLayout: string;
+  /** layout that "shuffle" moves away from; only applies to the same photos and format */
+  avoid: { key: string; signature: string } | null;
   locale: Locale;
   exportEdge: ExportLongEdge;
   exportType: ExportType;
+  importStatus: Status;
+  exportStatus: Status;
+  /** number of photos still being decoded */
+  importing: number;
+  exporting: boolean;
 }
 
 export function initialState(locale: Locale): AppState {
@@ -39,10 +61,14 @@ export function initialState(locale: Locale): AppState {
     frame: DEFAULT_FRAME_COLOR,
     customHex: "#c2552d",
     seed: 1,
-    avoidLayout: "",
+    avoid: null,
     locale,
     exportEdge: 2048,
     exportType: "jpeg",
+    importStatus: NO_STATUS,
+    exportStatus: NO_STATUS,
+    importing: 0,
+    exporting: false,
   };
 }
 

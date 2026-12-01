@@ -161,6 +161,43 @@ describe("computeLayout", () => {
     }
   });
 
+  it("avoids the same arrangement even if it comes from a differently nested tree", () => {
+    // R(0,R(1,2)) and R(R(0,1),2) both put three photos side by side
+    const a: LayoutTree = {
+      kind: "split",
+      dir: "row",
+      a: { kind: "leaf", index: 0 },
+      b: {
+        kind: "split",
+        dir: "row",
+        a: { kind: "leaf", index: 1 },
+        b: { kind: "leaf", index: 2 },
+      },
+    };
+    const b: LayoutTree = {
+      kind: "split",
+      dir: "row",
+      a: {
+        kind: "split",
+        dir: "row",
+        a: { kind: "leaf", index: 0 },
+        b: { kind: "leaf", index: 1 },
+      },
+      b: { kind: "leaf", index: 2 },
+    };
+    expect(treeSignature(a)).toBe(treeSignature(b));
+    for (let seed = 0; seed < 20; seed++) {
+      const first = computeLayout([1, 1, 1], { aspect: 3, gap: 0.02, seed });
+      const next = computeLayout([1, 1, 1], {
+        aspect: 3,
+        gap: 0.02,
+        seed: seed + 100,
+        avoid: treeSignature(first.tree!),
+      });
+      expect(next.cells).not.toEqual(first.cells);
+    }
+  });
+
   it("returns the only possible layout even if it should be avoided", () => {
     const first = computeLayout([1], { aspect: 1, gap: 0, seed: 1 });
     const again = computeLayout([1], {

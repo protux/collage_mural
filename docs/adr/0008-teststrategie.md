@@ -1,6 +1,6 @@
 # ADR 0008: Teststrategie
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR 0012
 - Datum: 2026-12-01
 
 ## Kontext

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderCollage, type RenderContext } from "./renderCollage";
+import { drawCell, renderCollage, type RenderContext } from "./renderCollage";
 
 function mockContext() {
   const calls: { name: string; args: unknown[] }[] = [];
@@ -71,6 +71,35 @@ describe("renderCollage", () => {
     expect(round.named("rect")).toHaveLength(0);
     expect(round.named("arcTo")).toHaveLength(8);
     expect(round.named("arcTo")[0]!.args[4]).toBe(10); // 2% of 500 px
+  });
+
+  it("clamps the corner radius to half of a small cell", () => {
+    const { ctx, named } = mockContext();
+    renderCollage(ctx, {
+      ...base,
+      cells: [{ index: 0, x: 0.1, y: 0.1, w: 0.01, h: 0.8 }], // 10 px wide
+      cornerRadius: 0.5, // would be 250 px
+    });
+    for (const call of named("arcTo")) expect(call.args[4]).toBe(5);
+  });
+
+  it("skips cells that round to zero pixels", () => {
+    const { ctx, named } = mockContext();
+    renderCollage(ctx, {
+      ...base,
+      cells: [{ index: 0, x: 0.5, y: 0.5, w: 0.0001, h: 0.5 }],
+      cornerRadius: 0,
+    });
+    expect(named("drawImage")).toHaveLength(0);
+  });
+
+  it("drawCell draws a single cell like renderCollage does", () => {
+    const a = mockContext();
+    renderCollage(a.ctx, { ...base, cells: [base.cells[1]!], cornerRadius: 0.02 });
+    const b = mockContext();
+    drawCell(b.ctx, base.cells[1]!, base.images[1]!, 1000, 500, 0.02);
+    expect(b.named("drawImage")[0]!.args).toEqual(a.named("drawImage")[0]!.args);
+    expect(b.named("arcTo").map((c) => c.args)).toEqual(a.named("arcTo").map((c) => c.args));
   });
 
   it("balances save/restore and skips missing images", () => {

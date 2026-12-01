@@ -12,8 +12,11 @@ Alles läuft lokal im Browser, es werden keine Fotos hochgeladen.
 - Reihenfolge per Drag & Drop oder Pfeiltasten änderbar
 - Rahmenfarbe: Klassisch (Weiß, Creme, Grau, Schwarz), passend zu den Fotos berechnet
   (hell, dunkel, Akzent), Palettenfarben aus den Fotos oder eine eigene Farbe
-- Spitze oder abgerundete Ecken, Rahmenbreite einstellbar
-- Export als JPEG oder PNG mit 1080, 2048 oder 4096 px, Teilen auf Mobilgeräten
+- Spitze oder abgerundete Ecken, Rahmenbreite einstellbar (bei vielen Fotos automatisch begrenzt)
+- Export als JPEG oder PNG mit 1080, 2048 oder 4096 px
+- Teilen über den System-Dialog (Smartphones, Windows, macOS) bzw. „Bild kopieren“ in
+  die Zwischenablage, wo es keinen Teilen-Dialog gibt (z. B. Linux)
+- Auf dem Smartphone bleibt die Vorschau beim Einstellen sichtbar
 - Deutsch und Englisch
 
 ## Entwicklung
@@ -22,7 +25,8 @@ Alles läuft lokal im Browser, es werden keine Fotos hochgeladen.
 npm ci
 npm run dev        # Dev-Server
 npm run check      # Format, Typen, Unit-Tests, Build
-npm run test:e2e   # Playwright E2E-Tests
+npm run test:e2e   # Playwright E2E-Tests (Chromium, Firefox, Telefon)
+PW_WEBKIT=1 npm run test:e2e   # zusätzlich WebKit/iPhone (braucht Systembibliotheken)
 ```
 
 Regeln für die Entwicklung stehen in [AGENTS.md](AGENTS.md), Architekturentscheidungen

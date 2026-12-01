@@ -1,20 +1,23 @@
 import {
   choiceKey,
+  parseChoice,
   PRESET_COLORS,
+  reconcileFrameChoice,
   resolveFrameColor,
   type FrameColorChoice,
   type PresetId,
   type SuggestionId,
 } from "../core/frameColor";
+import { EXPORT_LONG_EDGES, exportFilename, formatAspect, type FormatId } from "../core/formats";
+import { MAX_IMAGES, filterImageFiles, planImport, previewEdge } from "../core/imports";
 import {
-  EXPORT_LONG_EDGES,
-  exportFilename,
-  formatAspect,
-  type ExportLongEdge,
-  type ExportType,
-  type FormatId,
-} from "../core/formats";
-import { computeLayout, treeSignature, type Layout } from "../core/layout";
+  computeLayout,
+  effectiveGap,
+  placeTree,
+  treeSignature,
+  type Cell,
+  type LayoutTree,
+} from "../core/layout";
 import { moveItem } from "../core/list";
 import {
   extractPalette,
@@ -23,10 +26,27 @@ import {
   type PaletteColor,
 } from "../core/palette";
 import { DICTIONARIES, STORAGE_KEY, translate, type Locale, type MessageKey } from "../i18n";
-import { renderCollage, ROUNDED_RADIUS, type RenderOptions } from "../render/renderCollage";
-import { canShareFiles, downloadBlob, renderToBlob, shareBlob } from "./exporter";
-import { filterImageFiles, loadImage, MAX_IMAGES, releaseImage } from "./imageImport";
-import { createStore, initialState, type AppState, type ImageItem, type Store } from "./state";
+import { renderCollage, ROUNDED_RADIUS } from "../render/renderCollage";
+import {
+  canCopyImage,
+  canShareFiles,
+  copyImage,
+  downloadBlob,
+  renderToBlob,
+  shareBlob,
+  type ExportJob,
+} from "./exporter";
+import { loadImages, releaseImage } from "./imageImport";
+import {
+  createStore,
+  initialState,
+  NO_STATUS,
+  type AppState,
+  type ImageItem,
+  type Status,
+  type StatusMessage,
+  type Store,
+} from "./state";
 
 /* ---------- DOM helpers ---------- */
 
@@ -49,74 +69,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 const isKey = (k: string | undefined): k is MessageKey => !!k && k in DICTIONARIES.de;
 
-/* ---------- derived data with memoisation ---------- */
-
-interface ColorInfo {
-  palette: PaletteColor[];
-  suggestions: FrameSuggestions | null;
-}
-
-function memo<A, R>(keyOf: (a: A) => string, compute: (a: A) => R): (a: A) => R {
-  let lastKey: string | null = null;
-  let last: R;
-  return (a) => {
-    const key = keyOf(a);
-    if (key !== lastKey) {
-      last = compute(a);
-      lastKey = key;
-    }
-    return last;
-  };
-}
-
-const colorInfo = memo(
-  // Palette does not depend on order: key and input are sorted by id.
-  (images: ImageItem[]) =>
-    images
-      .map((i) => i.id)
-      .sort()
-      .join(","),
-  (images: ImageItem[]): ColorInfo => {
-    if (images.length === 0) return { palette: [], suggestions: null };
-    const sorted = [...images].sort((a, b) => a.id.localeCompare(b.id));
-    const palette = extractPalette(sorted.map((i) => ({ data: i.sample })));
-    return { palette, suggestions: suggestFrameColors(palette) };
-  },
-);
-
-const layoutFor = memo(
-  (s: AppState) =>
-    `${s.images.map((i) => i.id).join(",")}|${s.format}|${s.gapPercent}|${s.seed}|${s.avoidLayout}`,
-  (s: AppState): Layout =>
-    computeLayout(
-      s.images.map((i) => i.width / i.height),
-      {
-        aspect: formatAspect(s.format),
-        gap: s.gapPercent / 100,
-        seed: s.seed,
-        avoid: s.avoidLayout,
-      },
-    ),
-);
-
-function renderOptions(s: AppState): Omit<RenderOptions, "width" | "height"> {
-  const { palette, suggestions } = colorInfo(s.images);
+function queryDom() {
   return {
-    cells: layoutFor(s).cells,
-    images: s.images.map((i) => ({ source: i.bitmap, width: i.width, height: i.height })),
-    frameColor: resolveFrameColor(s.frame, suggestions, palette),
-    cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
-  };
-}
-
-/* ---------- app ---------- */
-
-export function startApp(locale: Locale): void {
-  const store = createStore(initialState(locale));
-  const t = (key: MessageKey, params?: Record<string, string | number>) =>
-    translate(store.get().locale, key, params);
-
-  const dom = {
     langToggle: $("#lang-toggle", HTMLButtonElement),
     fileInput: $("#file-input", HTMLInputElement),
     dropzone: $("#dropzone", HTMLLabelElement),
@@ -136,6 +90,7 @@ export function startApp(locale: Locale): void {
     paletteSwatches: $("#palette-swatches", HTMLDivElement),
     customRadio: $("#custom-radio", HTMLInputElement),
     customColor: $("#custom-color", HTMLInputElement),
+    customHex: $("#custom-hex", HTMLInputElement),
     stage: $("#stage-canvas", HTMLDivElement),
     preview: $("#preview", HTMLCanvasElement),
     empty: $("#stage-empty", HTMLParagraphElement),
@@ -144,39 +99,152 @@ export function startApp(locale: Locale): void {
     exportType: $("#export-type", HTMLSelectElement),
     download: $("#download", HTMLButtonElement),
     share: $("#share", HTMLButtonElement),
+    shareLabel: $("#share-label", HTMLSpanElement),
     exportStatus: $("#export-status", HTMLParagraphElement),
   };
+}
+type Dom = ReturnType<typeof queryDom>;
+type T = (key: MessageKey, params?: Record<string, string | number>) => string;
 
-  wireStaticTexts(store, dom.langToggle);
-  wireImport(store, dom, t);
+/* ---------- derived data (memoised) ---------- */
+
+function memo<A, R>(keyOf: (a: A) => string, compute: (a: A) => R): (a: A) => R {
+  let lastKey: string | null = null;
+  let last: R;
+  return (a) => {
+    const key = keyOf(a);
+    if (key !== lastKey) {
+      last = compute(a);
+      lastKey = key;
+    }
+    return last;
+  };
+}
+
+interface ColorInfo {
+  palette: PaletteColor[];
+  suggestions: FrameSuggestions | null;
+}
+
+const idsKey = (images: readonly ImageItem[]) => images.map((i) => i.id).join(",");
+
+const colorInfo = memo(
+  // The palette does not depend on order: key and input are sorted by id.
+  (images: readonly ImageItem[]) =>
+    images
+      .map((i) => i.id)
+      .sort()
+      .join(","),
+  (images: readonly ImageItem[]): ColorInfo => {
+    if (images.length === 0) return { palette: [], suggestions: null };
+    const sorted = [...images].sort((a, b) => (a.id < b.id ? -1 : 1));
+    const palette = extractPalette(sorted.map((i) => ({ data: i.sample })));
+    return { palette, suggestions: suggestFrameColors(palette) };
+  },
+);
+
+const aspectsOf = (s: AppState) => s.images.map((i) => i.width / i.height);
+const gapOf = (s: AppState) => effectiveGap(s.gapPercent / 100, s.images.length);
+/** Inputs that require a new layout search. The frame width is not one of them. */
+const searchKey = (s: AppState) => `${idsKey(s.images)}|${s.format}`;
+const avoidFor = (s: AppState) => (s.avoid?.key === searchKey(s) ? s.avoid.signature : "");
+
+const treeFor = memo(
+  (s: AppState) => `${searchKey(s)}|${s.seed}|${avoidFor(s)}`,
+  (s: AppState): LayoutTree | null =>
+    computeLayout(aspectsOf(s), {
+      aspect: formatAspect(s.format),
+      gap: gapOf(s),
+      seed: s.seed,
+      avoid: avoidFor(s),
+    }).tree,
+);
+
+/** Changing the frame width only re-places the existing tree (ADR 0011). */
+const cellsFor = memo(
+  (s: AppState) => `${searchKey(s)}|${s.seed}|${avoidFor(s)}|${gapOf(s)}`,
+  (s: AppState): Cell[] => {
+    const tree = treeFor(s);
+    return tree ? placeTree(tree, aspectsOf(s), formatAspect(s.format), gapOf(s)) : [];
+  },
+);
+
+const frameColorOf = (s: AppState) => resolveFrameColor(s.frame, colorInfo(s.images).suggestions);
+
+function exportJob(s: AppState, type = s.exportType): ExportJob {
+  return {
+    cells: cellsFor(s),
+    images: s.images,
+    frameColor: frameColorOf(s),
+    cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
+    format: s.format,
+    longEdge: s.exportEdge,
+    type,
+  };
+}
+
+/** Identifies the exported image, to reuse an already rendered blob. */
+const exportKey = (s: AppState, type = s.exportType) =>
+  `${cellsFor(s)
+    .map((c) => `${c.x},${c.y},${c.w},${c.h}`)
+    .join(
+      ";",
+    )}|${idsKey(s.images)}|${frameColorOf(s)}|${s.rounded}|${s.format}|${s.exportEdge}|${type}`;
+
+const status = (error: boolean, ...messages: StatusMessage[]): Status => ({ messages, error });
+
+/* ---------- app ---------- */
+
+export function startApp(locale: Locale): void {
+  const store = createStore(initialState(locale));
+  const dom = queryDom();
+  const t: T = (key, params) => translate(store.get().locale, key, params);
+
+  wireLanguage(store, dom);
+  wireImport(store, dom);
+  wireThumbs(store, dom);
   wireOptions(store, dom);
   wireExport(store, dom, t);
-
-  const renderAll = (s: AppState, prev: AppState | null) => {
-    const localeChanged = !prev || prev.locale !== s.locale;
-    if (localeChanged) applyTexts(s.locale);
-    if (localeChanged || !prev || prev.images !== s.images) renderThumbs(store, dom, t);
-    if (localeChanged || !prev || prev.images !== s.images || prev.frame !== s.frame)
-      renderSwatches(store, dom, t);
-    syncControls(s, dom, t);
-    schedulePreview();
-  };
+  wireUnloadGuard(store);
 
   let frame = 0;
   const schedulePreview = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      drawPreview(store.get(), dom.stage, dom.preview, dom.empty);
+      drawPreview(store.get(), dom);
     });
   };
   new ResizeObserver(schedulePreview).observe(dom.stage);
 
-  store.subscribe((s, prev) => renderAll(s, prev));
-  renderAll(store.get(), null);
+  const render = (s: AppState, prev: AppState | null) => {
+    const localeChanged = !prev || prev.locale !== s.locale;
+    const imagesChanged = !prev || prev.images !== s.images;
+    if (localeChanged) applyTexts(s.locale);
+    if (localeChanged || imagesChanged) {
+      renderThumbs(s, dom, t);
+      renderSwatches(s, dom, t);
+    }
+    syncControls(s, dom, t);
+    schedulePreview();
+  };
+  store.subscribe((s, prev) => render(s, prev));
+  render(store.get(), null);
 }
 
-type T = (key: MessageKey, params?: Record<string, string | number>) => string;
+/** Replaces the photo list; keeps the frame colour consistent with the new palette. */
+function setImages(store: Store<AppState>, images: ImageItem[]): void {
+  store.update((s) => {
+    const frame = reconcileFrameChoice(s.frame, colorInfo(images).palette);
+    return {
+      images,
+      frame,
+      ...(frame.kind === "custom" && frame !== s.frame ? { customHex: frame.hex } : {}),
+    };
+  });
+}
+
+/* ---------- texts ---------- */
 
 function applyTexts(locale: Locale): void {
   const dict = DICTIONARIES[locale];
@@ -196,8 +264,8 @@ function applyTexts(locale: Locale): void {
   });
 }
 
-function wireStaticTexts(store: Store<AppState>, toggle: HTMLButtonElement): void {
-  toggle.addEventListener("click", () => {
+function wireLanguage(store: Store<AppState>, dom: Dom): void {
+  dom.langToggle.addEventListener("click", () => {
     const locale: Locale = store.get().locale === "de" ? "en" : "de";
     try {
       localStorage.setItem(STORAGE_KEY, locale);
@@ -208,40 +276,56 @@ function wireStaticTexts(store: Store<AppState>, toggle: HTMLButtonElement): voi
   });
 }
 
-/* ---------- import & thumbnails ---------- */
+function renderStatus(node: HTMLElement, st: Status, t: T): void {
+  node.textContent = st.messages.map((m) => t(m.key, m.params)).join(" ");
+  node.classList.toggle("error", st.error);
+}
 
-function wireImport(
-  store: Store<AppState>,
-  dom: {
-    fileInput: HTMLInputElement;
-    dropzone: HTMLLabelElement;
-    overlay: HTMLDivElement;
-    importStatus: HTMLParagraphElement;
-    thumbs: HTMLOListElement;
-    clear: HTMLButtonElement;
-    [k: string]: HTMLElement;
-  },
-  t: T,
-): void {
+/* ---------- import ---------- */
+
+function wireImport(store: Store<AppState>, dom: Dom): void {
   const addFiles = async (files: Iterable<File>) => {
     const candidates = filterImageFiles(files);
     if (candidates.length === 0) return;
-    const free = MAX_IMAGES - store.get().images.length;
-    const accepted = candidates.slice(0, Math.max(0, free));
-    dom.importStatus.classList.remove("error");
-    dom.importStatus.textContent = t("drop.loading");
-    const results = await Promise.allSettled(accepted.map(loadImage));
+    const s = store.get();
+    const plan = planImport({
+      existing: s.images.length,
+      pending: s.importing,
+      offered: candidates.length,
+      max: MAX_IMAGES,
+    });
+    const accepted = candidates.slice(0, plan.accept);
+    const limitMsg: StatusMessage[] = plan.rejected
+      ? [{ key: "drop.limit", params: { max: MAX_IMAGES } }]
+      : [];
+    if (accepted.length === 0) {
+      store.update({ importStatus: status(true, ...limitMsg) });
+      return;
+    }
+    store.update((st) => ({
+      importing: st.importing + accepted.length,
+      importStatus: status(false, { key: "drop.loading" }),
+    }));
+    const edge = previewEdge(s.images.length + s.importing + accepted.length);
+    const results = await loadImages(accepted, edge);
     const loaded: ImageItem[] = [];
     const failed: string[] = [];
     results.forEach((r, i) =>
       r.status === "fulfilled" ? loaded.push(r.value) : failed.push(accepted[i]?.name ?? "?"),
     );
-    const messages: string[] = [];
-    if (candidates.length > accepted.length) messages.push(t("drop.limit", { max: MAX_IMAGES }));
-    if (failed.length) messages.push(`${t("drop.errors")} ${failed.join(", ")}`);
-    dom.importStatus.textContent = messages.join(" ");
-    dom.importStatus.classList.toggle("error", messages.length > 0);
-    if (loaded.length) store.update((s) => ({ images: [...s.images, ...loaded] }));
+    const messages = [...limitMsg];
+    if (failed.length) messages.push({ key: "drop.errors", params: { files: failed.join(", ") } });
+    const still = store.get().importing - accepted.length;
+    store.update({
+      importing: still,
+      importStatus:
+        messages.length > 0
+          ? status(true, ...messages)
+          : still > 0
+            ? status(false, { key: "drop.loading" })
+            : NO_STATUS,
+    });
+    if (loaded.length) setImages(store, [...store.get().images, ...loaded]);
   };
 
   dom.fileInput.addEventListener("change", () => {
@@ -249,10 +333,15 @@ function wireImport(
     dom.fileInput.value = "";
   });
 
-  // Whole-window file drop with overlay; ignores internal thumbnail drags.
+  // Whole-window drop. Every drag is handled here, so that e.g. a dropped link can
+  // never navigate away and lose the photos (only file drops do something).
   const hasFiles = (e: DragEvent) =>
     !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
   let depth = 0;
+  const hideOverlay = () => {
+    depth = 0;
+    dom.overlay.classList.remove("is-visible");
+  };
   window.addEventListener("dragenter", (e) => {
     if (!hasFiles(e)) return;
     depth++;
@@ -264,25 +353,45 @@ function wireImport(
     if (depth === 0) dom.overlay.classList.remove("is-visible");
   });
   window.addEventListener("dragover", (e) => {
-    if (!hasFiles(e)) return;
+    if (e.defaultPrevented) return; // handled by the thumbnail list
     e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (e.dataTransfer) e.dataTransfer.dropEffect = hasFiles(e) ? "copy" : "none";
   });
   window.addEventListener("drop", (e) => {
-    if (!hasFiles(e)) return;
+    if (e.defaultPrevented) return;
     e.preventDefault();
-    depth = 0;
-    dom.overlay.classList.remove("is-visible");
-    if (e.dataTransfer) void addFiles([...e.dataTransfer.files]);
+    hideOverlay();
+    if (hasFiles(e) && e.dataTransfer) void addFiles([...e.dataTransfer.files]);
   });
+  window.addEventListener("dragend", hideOverlay);
 
   dom.clear.addEventListener("click", () => {
     store.get().images.forEach(releaseImage);
-    dom.importStatus.textContent = "";
-    store.update({ images: [] });
+    store.update({ importStatus: NO_STATUS, exportStatus: NO_STATUS });
+    setImages(store, []);
+    dom.fileInput.focus();
   });
+}
 
-  // Thumbnail actions (event delegation)
+function wireUnloadGuard(store: Store<AppState>): void {
+  // Photos are only kept in memory (ADR 0002): warn before they get lost.
+  window.addEventListener("beforeunload", (e) => {
+    if (store.get().images.length === 0) return;
+    e.preventDefault();
+    e.returnValue = ""; // older browsers need this to show the dialog
+  });
+}
+
+/* ---------- thumbnails ---------- */
+
+function wireThumbs(store: Store<AppState>, dom: Dom): void {
+  const focusThumbButton = (action: string, index: number) =>
+    requestAnimationFrame(() =>
+      dom.thumbs
+        .querySelector<HTMLButtonElement>(`button[data-action="${action}"][data-index="${index}"]`)
+        ?.focus(),
+    );
+
   dom.thumbs.addEventListener("click", (e) => {
     const button = (e.target as Element | null)?.closest<HTMLButtonElement>("button[data-action]");
     if (!button) return;
@@ -291,21 +400,23 @@ function wireImport(
     if (button.dataset.action === "remove") {
       const item = images[index];
       if (item) releaseImage(item);
-      store.update({ images: images.filter((_, i) => i !== index) });
+      const rest = images.filter((_, i) => i !== index);
+      setImages(store, rest);
+      // keep the keyboard position: next photo, else previous one, else the file picker
+      if (rest.length === 0) dom.fileInput.focus();
+      else focusThumbButton("remove", Math.min(index, rest.length - 1));
     } else {
       const to = button.dataset.action === "left" ? index - 1 : index + 1;
-      store.update({ images: moveItem(images, index, to) });
-      requestAnimationFrame(() =>
-        dom.thumbs
-          .querySelector<HTMLButtonElement>(
-            `button[data-action="${button.dataset.action}"][data-index="${to}"]`,
-          )
-          ?.focus(),
+      setImages(store, moveItem(images, index, to));
+      const atEdge = to === 0 || to === images.length - 1;
+      focusThumbButton(
+        atEdge ? (button.dataset.action === "left" ? "right" : "left") : button.dataset.action!,
+        to,
       );
     }
   });
 
-  // Reordering via HTML5 drag & drop
+  // Reordering via HTML5 drag & drop (desktop); touch devices use the arrow buttons.
   let dragFrom: number | null = null;
   dom.thumbs.addEventListener("dragstart", (e) => {
     const li = (e.target as Element | null)?.closest<HTMLLIElement>("li[data-index]");
@@ -318,6 +429,7 @@ function wireImport(
   dom.thumbs.addEventListener("dragover", (e) => {
     if (dragFrom === null) return;
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     const li = (e.target as Element | null)?.closest<HTMLLIElement>("li[data-index]");
     dom.thumbs.querySelectorAll(".is-target").forEach((n) => n.classList.remove("is-target"));
     li?.classList.add("is-target");
@@ -325,11 +437,10 @@ function wireImport(
   dom.thumbs.addEventListener("drop", (e) => {
     if (dragFrom === null) return;
     e.preventDefault();
-    e.stopPropagation();
     const li = (e.target as Element | null)?.closest<HTMLLIElement>("li[data-index]");
     const from = dragFrom;
     dragFrom = null;
-    if (li) store.update((s) => ({ images: moveItem(s.images, from, Number(li.dataset.index)) }));
+    if (li) setImages(store, moveItem(store.get().images, from, Number(li.dataset.index)));
   });
   dom.thumbs.addEventListener("dragend", () => {
     dragFrom = null;
@@ -339,12 +450,8 @@ function wireImport(
   });
 }
 
-function renderThumbs(
-  store: Store<AppState>,
-  dom: { thumbs: HTMLOListElement; [k: string]: HTMLElement },
-  t: T,
-): void {
-  const { images } = store.get();
+function renderThumbs(s: AppState, dom: Dom, t: T): void {
+  const { images } = s;
   const items = images.map((img, i) => {
     const n = i + 1;
     const button = (action: string, label: string, text: string, disabled = false) => {
@@ -382,16 +489,7 @@ function renderThumbs(
 
 /* ---------- options ---------- */
 
-function wireOptions(
-  store: Store<AppState>,
-  dom: {
-    gap: HTMLInputElement;
-    shuffle: HTMLButtonElement;
-    customRadio: HTMLInputElement;
-    customColor: HTMLInputElement;
-    [k: string]: HTMLElement;
-  },
-): void {
+function wireOptions(store: Store<AppState>, dom: Dom): void {
   document
     .querySelectorAll<HTMLInputElement>('input[name="format"]')
     .forEach((input) =>
@@ -405,10 +503,10 @@ function wireOptions(
   dom.gap.addEventListener("input", () => store.update({ gapPercent: Number(dom.gap.value) }));
   dom.shuffle.addEventListener("click", () =>
     store.update((s) => {
-      const current = layoutFor(s).tree;
+      const tree = treeFor(s);
       return {
         seed: (Math.random() * 2 ** 32) >>> 0,
-        avoidLayout: current ? treeSignature(current) : "",
+        avoid: tree ? { key: searchKey(s), signature: treeSignature(tree) } : null,
       };
     }),
   );
@@ -420,128 +518,77 @@ function wireOptions(
     const choice = parseChoice(input.value, store.get().customHex);
     if (choice) store.update({ frame: choice });
   });
-  dom.customColor.addEventListener("input", () => {
-    const hex = dom.customColor.value;
-    dom.customRadio.checked = true;
+
+  const setCustom = (hex: string) =>
     store.update({ customHex: hex, frame: { kind: "custom", hex } });
+  // Clicking the colour well or its label opens the system colour picker and selects
+  // the custom colour right away.
+  dom.customColor.addEventListener("click", () => setCustom(dom.customColor.value));
+  dom.customColor.addEventListener("input", () => setCustom(dom.customColor.value));
+  dom.customHex.addEventListener("input", () => {
+    const raw = dom.customHex.value.trim();
+    const hex = (raw.startsWith("#") ? raw : `#${raw}`).toLowerCase();
+    const valid = /^#[0-9a-f]{6}$/.test(hex);
+    dom.customHex.setAttribute("aria-invalid", String(!valid));
+    if (valid) setCustom(hex);
   });
-  dom.customColor.addEventListener("click", () => {
-    if (store.get().frame.kind !== "custom") {
-      dom.customRadio.checked = true;
-      store.update({ frame: { kind: "custom", hex: store.get().customHex } });
-    }
+  dom.customHex.addEventListener("blur", () => {
+    dom.customHex.value = store.get().customHex;
+    dom.customHex.removeAttribute("aria-invalid");
   });
 }
 
-function parseChoice(value: string, customHex: string): FrameColorChoice | null {
-  const [kind, id] = value.split(":");
-  if (kind === "preset" && id && id in PRESET_COLORS) return { kind, id: id as PresetId };
-  if (kind === "suggested" && (id === "light" || id === "dark" || id === "accent"))
-    return { kind, id: id satisfies SuggestionId };
-  if (kind === "palette" && id !== undefined) return { kind, index: Number(id) };
-  if (kind === "custom") return { kind, hex: customHex };
-  return null;
-}
-
-function swatch(
-  choice: FrameColorChoice,
-  hex: string,
-  label: string,
-  checked: boolean,
-  showText = false,
-) {
+function swatch(choice: FrameColorChoice, hex: string, label: string, showText = false) {
   const input = el("input", { type: "radio", name: "frame", value: choiceKey(choice) });
-  input.checked = checked;
+  const dot = el("span", { class: "swatch-dot", "aria-hidden": "true" });
+  dot.style.backgroundColor = hex; // CSSOM, allowed by the CSP (no inline style attribute)
   return el(
     "label",
     { class: "swatch", title: label },
     input,
-    el("span", { class: "swatch-dot", style: `background:${hex}`, "aria-hidden": "true" }),
-    el("span", { class: showText ? "" : "visually-hidden" }, label),
+    dot,
+    el("span", { class: showText ? "swatch-text" : "visually-hidden" }, label),
   );
 }
 
-function renderSwatches(
-  store: Store<AppState>,
-  dom: {
-    presetSwatches: HTMLDivElement;
-    suggestedSwatches: HTMLDivElement;
-    suggestedHint: HTMLParagraphElement;
-    paletteGroup: HTMLDivElement;
-    paletteSwatches: HTMLDivElement;
-    customRadio: HTMLInputElement;
-    [k: string]: HTMLElement;
-  },
-  t: T,
-): void {
-  const s = store.get();
-  const current = choiceKey(s.frame);
-  const presetLabels: Record<PresetId, MessageKey> = {
-    white: "color.white",
-    cream: "color.cream",
-    grey: "color.grey",
-    black: "color.black",
-  };
-  dom.presetSwatches.replaceChildren(
-    ...(Object.keys(PRESET_COLORS) as PresetId[]).map((id) => {
-      const choice: FrameColorChoice = { kind: "preset", id };
-      return swatch(choice, PRESET_COLORS[id], t(presetLabels[id]), choiceKey(choice) === current);
-    }),
-  );
+const PRESET_LABELS: Record<PresetId, MessageKey> = {
+  white: "color.white",
+  cream: "color.cream",
+  grey: "color.grey",
+  black: "color.black",
+};
+const SUGGESTION_LABELS: Record<SuggestionId, MessageKey> = {
+  light: "color.light",
+  dark: "color.dark",
+  accent: "color.accent",
+};
 
+/** Rebuilds the swatches; only when photos or language change (keeps keyboard focus). */
+function renderSwatches(s: AppState, dom: Dom, t: T): void {
+  dom.presetSwatches.replaceChildren(
+    ...(Object.keys(PRESET_COLORS) as PresetId[]).map((id) =>
+      swatch({ kind: "preset", id }, PRESET_COLORS[id], t(PRESET_LABELS[id])),
+    ),
+  );
   const { palette, suggestions } = colorInfo(s.images);
-  const suggestionLabels: Record<SuggestionId, MessageKey> = {
-    light: "color.light",
-    dark: "color.dark",
-    accent: "color.accent",
-  };
   dom.suggestedHint.hidden = suggestions !== null;
   dom.suggestedSwatches.replaceChildren(
     ...(suggestions
-      ? (Object.keys(suggestionLabels) as SuggestionId[]).map((id) => {
-          const choice: FrameColorChoice = { kind: "suggested", id };
-          return swatch(
-            choice,
-            suggestions[id],
-            t(suggestionLabels[id]),
-            choiceKey(choice) === current,
-            true,
-          );
-        })
+      ? (Object.keys(SUGGESTION_LABELS) as SuggestionId[]).map((id) =>
+          swatch({ kind: "suggested", id }, suggestions[id], t(SUGGESTION_LABELS[id]), true),
+        )
       : []),
   );
-
   dom.paletteGroup.hidden = palette.length === 0;
   dom.paletteSwatches.replaceChildren(
-    ...palette.map((p, index) => {
-      const choice: FrameColorChoice = { kind: "palette", index };
-      return swatch(
-        choice,
-        p.hex,
-        t("color.paletteItem", { hex: p.hex }),
-        choiceKey(choice) === current,
-      );
-    }),
+    ...palette.map((p) =>
+      swatch({ kind: "palette", hex: p.hex }, p.hex, t("color.paletteItem", { hex: p.hex })),
+    ),
   );
-  dom.customRadio.checked = s.frame.kind === "custom";
 }
 
-function syncControls(
-  s: AppState,
-  dom: {
-    imageCount: HTMLSpanElement;
-    thumbsFooter: HTMLDivElement;
-    dropzone: HTMLLabelElement;
-    dropTitle: HTMLSpanElement;
-    gap: HTMLInputElement;
-    gapOutput: HTMLOutputElement;
-    shuffle: HTMLButtonElement;
-    download: HTMLButtonElement;
-    share: HTMLButtonElement;
-    [k: string]: HTMLElement;
-  },
-  t: T,
-): void {
+/** Pushes the state into all form controls. Also undoes form state restored by the browser. */
+function syncControls(s: AppState, dom: Dom, t: T): void {
   const n = s.images.length;
   dom.imageCount.textContent =
     n === 0 ? "" : n === 1 ? t("images.countOne") : t("images.count", { n });
@@ -549,21 +596,40 @@ function syncControls(
   document.body.classList.toggle("has-images", n > 0);
   dom.dropzone.classList.toggle("is-compact", n > 0);
   dom.dropTitle.textContent = n > 0 ? t("drop.add") : t("drop.title");
+
+  document.querySelectorAll<HTMLInputElement>('input[name="format"]').forEach((i) => {
+    i.checked = i.value === s.format;
+  });
+  document.querySelectorAll<HTMLInputElement>('input[name="corners"]').forEach((i) => {
+    i.checked = i.value === (s.rounded ? "rounded" : "sharp");
+  });
+  const frameKey = choiceKey(s.frame);
+  document.querySelectorAll<HTMLInputElement>('input[name="frame"]').forEach((i) => {
+    i.checked = i.value === frameKey;
+  });
+
   dom.gap.value = String(s.gapPercent);
-  dom.gapOutput.textContent = `${s.gapPercent.toLocaleString(s.locale)} %`;
+  const eff = Math.round(gapOf(s) * 1000) / 10;
+  const fmt = (v: number) => v.toLocaleString(s.locale, { maximumFractionDigits: 1 });
+  dom.gapOutput.textContent =
+    eff < s.gapPercent ? t("options.gapCapped", { value: fmt(eff), n }) : `${fmt(s.gapPercent)} %`;
+
+  if (dom.customColor.value !== s.customHex) dom.customColor.value = s.customHex;
+  if (document.activeElement !== dom.customHex) dom.customHex.value = s.customHex;
+
+  dom.exportSize.value = String(s.exportEdge);
+  dom.exportType.value = s.exportType;
   dom.shuffle.disabled = n < 2;
-  dom.download.disabled = n === 0;
-  dom.share.disabled = n === 0;
+  dom.download.disabled = n === 0 || s.exporting;
+  dom.share.disabled = n === 0 || s.exporting;
+  renderStatus(dom.importStatus, s.importStatus, t);
+  renderStatus(dom.exportStatus, s.exportStatus, t);
 }
 
 /* ---------- preview ---------- */
 
-function drawPreview(
-  s: AppState,
-  stage: HTMLDivElement,
-  canvas: HTMLCanvasElement,
-  empty: HTMLParagraphElement,
-): void {
+function drawPreview(s: AppState, dom: Dom): void {
+  const { stage, preview: canvas, empty } = dom;
   empty.hidden = s.images.length > 0;
   canvas.hidden = s.images.length === 0;
   if (s.images.length === 0) return;
@@ -585,57 +651,113 @@ function drawPreview(
   if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  renderCollage(ctx, { ...renderOptions(s), width, height });
-  canvas.dataset.frameColor = renderOptions(s).frameColor; // for e2e tests and debugging
+  const frameColor = frameColorOf(s);
+  renderCollage(ctx, {
+    width,
+    height,
+    cells: cellsFor(s),
+    images: s.images.map((i) => ({
+      source: i.preview,
+      width: i.preview.width,
+      height: i.preview.height,
+    })),
+    frameColor,
+    cornerRadius: s.rounded ? ROUNDED_RADIUS : 0,
+  });
+  // for e2e tests and debugging
+  canvas.dataset.frameColor = frameColor;
+  const tree = treeFor(s);
+  canvas.dataset.layout = tree ? treeSignature(tree) : "";
 }
 
-/* ---------- export ---------- */
+/* ---------- export, share, copy ---------- */
 
-function wireExport(
-  store: Store<AppState>,
-  dom: {
-    exportSize: HTMLSelectElement;
-    exportType: HTMLSelectElement;
-    download: HTMLButtonElement;
-    share: HTMLButtonElement;
-    exportStatus: HTMLParagraphElement;
-    [k: string]: HTMLElement;
-  },
-  t: T,
-): void {
-  dom.share.hidden = !canShareFiles();
+function wireExport(store: Store<AppState>, dom: Dom, t: T): void {
+  const mode: "share" | "copy" | "none" = canShareFiles()
+    ? "share"
+    : canCopyImage()
+      ? "copy"
+      : "none";
+  dom.share.hidden = mode === "none";
+  dom.share.dataset.mode = mode;
+  if (mode === "copy") {
+    dom.shareLabel.dataset.i18n = "export.copy";
+    dom.share.dataset.i18nTitle = "export.copyTitle";
+  }
+
   dom.exportSize.addEventListener("change", () => {
-    const edge = Number(dom.exportSize.value);
-    const valid = EXPORT_LONG_EDGES.find((e) => e === edge);
-    if (valid) store.update({ exportEdge: valid satisfies ExportLongEdge });
+    const edge = EXPORT_LONG_EDGES.find((e) => e === Number(dom.exportSize.value));
+    if (edge) store.update({ exportEdge: edge });
   });
   dom.exportType.addEventListener("change", () =>
-    store.update({
-      exportType: dom.exportType.value === "png" ? "png" : ("jpeg" satisfies ExportType),
-    }),
+    store.update({ exportType: dom.exportType.value === "png" ? "png" : "jpeg" }),
   );
 
-  const run = async (deliver: (blob: Blob, name: string) => Promise<void> | void) => {
+  const begin = () =>
+    store.update({ exporting: true, exportStatus: status(false, { key: "export.working" }) });
+  const end = (st: Status = NO_STATUS) => store.update({ exporting: false, exportStatus: st });
+
+  dom.download.addEventListener("click", async () => {
     const s = store.get();
-    if (s.images.length === 0) return;
-    dom.download.disabled = dom.share.disabled = true;
-    dom.exportStatus.classList.remove("error");
-    dom.exportStatus.textContent = t("export.working");
+    if (s.images.length === 0 || s.exporting) return;
+    begin();
     try {
-      const blob = await renderToBlob(renderOptions(s), s.format, s.exportEdge, s.exportType);
-      await deliver(blob, exportFilename(s.exportType, new Date()));
-      dom.exportStatus.textContent = "";
+      downloadBlob(await renderToBlob(exportJob(s)), exportFilename(s.exportType, new Date()));
+      end();
     } catch (err) {
       console.error(err);
-      dom.exportStatus.textContent = t("export.failed");
-      dom.exportStatus.classList.add("error");
-    } finally {
-      dom.download.disabled = dom.share.disabled = store.get().images.length === 0;
+      end(status(true, { key: "export.failed" }));
+    }
+  });
+
+  // Sharing needs a fresh user gesture. Rendering can take longer than the browser
+  // allows, so a rendered blob is kept: if the first tap times out, the second tap
+  // shares the ready blob immediately (ADR 0010).
+  let ready: { key: string; blob: Blob; name: string } | null = null;
+
+  const share = async () => {
+    const s = store.get();
+    const key = exportKey(s);
+    if (ready?.key === key) {
+      const { blob, name } = ready;
+      try {
+        const outcome = await shareBlob(blob, name, t("app.title"));
+        end(outcome === "needs-gesture" ? status(false, { key: "export.shareReady" }) : NO_STATUS);
+      } catch (err) {
+        console.error(err);
+        end(status(true, { key: "export.shareFailed" }));
+      }
+      return;
+    }
+    begin();
+    try {
+      const blob = await renderToBlob(exportJob(s));
+      ready = { key, blob, name: exportFilename(s.exportType, new Date()) };
+      const outcome = await shareBlob(blob, ready.name, t("app.title"));
+      end(outcome === "needs-gesture" ? status(false, { key: "export.shareReady" }) : NO_STATUS);
+    } catch (err) {
+      console.error(err);
+      end(status(true, { key: "export.shareFailed" }));
     }
   };
-  dom.download.addEventListener("click", () => void run(downloadBlob));
-  dom.share.addEventListener(
-    "click",
-    () => void run((blob, name) => shareBlob(blob, name, t("app.title"))),
-  );
+
+  const copy = async () => {
+    const s = store.get();
+    begin();
+    try {
+      // The clipboard only takes PNG. Pass the pending blob so that the clipboard call
+      // itself happens inside the click handler.
+      await copyImage(renderToBlob(exportJob(s, "png")));
+      end(status(false, { key: "export.copied" }));
+    } catch (err) {
+      console.error(err);
+      end(status(true, { key: "export.copyFailed" }));
+    }
+  };
+
+  dom.share.addEventListener("click", () => {
+    const s = store.get();
+    if (s.images.length === 0 || s.exporting) return;
+    void (mode === "share" ? share() : copy());
+  });
 }

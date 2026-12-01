@@ -1,6 +1,6 @@
 # ADR 0004: Rendering mit Canvas 2D, Export als PNG/JPEG und Teilen
 
-- Status: angenommen
+- Status: angenommen, in Teilen ersetzt durch ADR 0010
 - Datum: 2026-12-01
 
 ## Kontext

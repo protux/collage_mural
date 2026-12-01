@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { hexToRgb, oklabToOklch, oklchToOklab, rgbToOklab, type Rgb } from "./color";
-import { extractPalette, kmeans, samplesToPoints, suggestFrameColors } from "./palette";
+import {
+  dominantHue,
+  extractPalette,
+  kmeans,
+  samplesToPoints,
+  suggestFrameColors,
+} from "./palette";
 
 /** Builds an RGBA sample with `count` pixels of each colour. */
 function sample(...parts: [Rgb, number][]): { data: Uint8ClampedArray } {
@@ -138,6 +144,34 @@ describe("suggestFrameColors", () => {
       expect(r).toBe(g);
       expect(g).toBe(b);
     }
+  });
+
+  it("stays neutral for black and white photos with a small colourful detail", () => {
+    const grey = (v: number): Rgb => ({ r: v, g: v, b: v });
+    const s = suggestFrameColors(
+      extractPalette([
+        sample(
+          [grey(30), 2000],
+          [grey(128), 2000],
+          [grey(230), 1900],
+          [{ r: 200, g: 20, b: 20 }, 100],
+        ),
+      ]),
+    );
+    expect(lchOf(s.light).C).toBeLessThan(0.005);
+    expect(lchOf(s.dark).C).toBeLessThan(0.005);
+    // the red detail may still serve as accent
+    expect(lchOf(s.accent).C).toBeGreaterThan(0.05);
+  });
+
+  it("treats hues across 0°/360° as one family", () => {
+    const palette = [
+      { L: 0.5, C: 0.1, h: 355, weight: 0.3 },
+      { L: 0.6, C: 0.1, h: 8, weight: 0.3 },
+      { L: 0.6, C: 0.12, h: 140, weight: 0.4 },
+    ].map(({ weight, ...lch }) => ({ lab: oklchToOklab(lch), hex: "#000000", weight }));
+    const h = dominantHue(palette.map((p) => ({ ...oklabToOklch(p.lab), weight: p.weight })))!.h;
+    expect(hueDistance(h, 1.5)).toBeLessThan(10);
   });
 
   it("handles an empty palette", () => {

@@ -36,6 +36,8 @@ const MERGE_DISTANCE = 0.04;
 const KMEANS_ITERATIONS = 20;
 /** below this chroma a colour counts as neutral (grey) */
 const NEUTRAL_CHROMA = 0.02;
+/** a hue family must cover at least this share of the photos to tint light/dark */
+const MIN_FAMILY_WEIGHT = 0.08;
 /** clusters whose hues differ by less than this (degrees) form one hue family */
 const HUE_FAMILY_RANGE = 35;
 
@@ -56,7 +58,9 @@ interface LchWeighted {
  * the sea) often end up in separate clusters and must count together. Returns the
  * weight·chroma weighted circular mean hue and the family's representative chroma.
  */
-export function dominantHue(colors: readonly LchWeighted[]): { h: number; C: number } | null {
+export function dominantHue(
+  colors: readonly LchWeighted[],
+): { h: number; C: number; weight: number } | null {
   let best: { score: number; members: LchWeighted[] } | null = null;
   for (const c of colors) {
     const members = colors.filter((o) => hueDistance(o.h, c.h) < HUE_FAMILY_RANGE);
@@ -75,7 +79,7 @@ export function dominantHue(colors: readonly LchWeighted[]): { h: number; C: num
   }
   const h = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
   const C = best.members.reduce((s, m) => s + m.weight * m.C, 0) / w;
-  return { h, C };
+  return { h, C, weight: w };
 }
 
 interface WeightedPoints {
@@ -226,11 +230,14 @@ export function suggestFrameColors(palette: readonly PaletteColor[]): FrameSugge
   const maxBy = <T>(xs: readonly T[], f: (x: T) => number): T =>
     xs.reduce((best, x) => (f(x) > f(best) ? x : best));
 
-  const characteristic = dominantHue(colorful) ?? colorful[0]!;
+  const family = dominantHue(colorful);
+  // Mostly colourless photos (e.g. black and white with a small red detail) get neutral
+  // light/dark tones; the detail may still serve as accent.
+  const tint = family && family.weight >= MIN_FAMILY_WEIGHT ? family : { h: 0, C: 0 };
   const accent = maxBy(colorful, (c) => Math.sqrt(c.weight) * c.C);
   return {
-    light: oklchToHex({ L: 0.94, C: Math.min(characteristic.C, 0.03), h: characteristic.h }),
-    dark: oklchToHex({ L: 0.24, C: Math.min(characteristic.C, 0.04), h: characteristic.h }),
+    light: oklchToHex({ L: 0.94, C: Math.min(tint.C, 0.03), h: tint.h }),
+    dark: oklchToHex({ L: 0.24, C: Math.min(tint.C, 0.04), h: tint.h }),
     accent: oklchToHex({
       L: Math.min(Math.max(accent.L, 0.45), 0.75),
       C: Math.min(accent.C, 0.15),

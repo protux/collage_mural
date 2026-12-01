@@ -1,6 +1,6 @@
 # ADR 0002: Reine Client-Web-App ohne Backend
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR 0014
 - Datum: 2026-12-01
 
 ## Kontext

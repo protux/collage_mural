@@ -60,26 +60,43 @@ function roundedRectPath(
   ctx.closePath();
 }
 
-/** Draws the collage. Used for both preview and export (ADR 0004). */
-export function renderCollage(ctx: RenderContext, o: RenderOptions): void {
+/** Fills the whole canvas with the frame colour. */
+export function drawBackground(ctx: RenderContext, width: number, height: number, color: string) {
   ctx.save();
-  ctx.fillStyle = o.frameColor;
-  ctx.fillRect(0, 0, o.width, o.height);
-  ctx.imageSmoothingQuality = "high";
-  const radius = o.cornerRadius * Math.min(o.width, o.height);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
 
+/**
+ * Draws one image cover-cropped into its cell. `cornerRadius` is relative to the shorter
+ * collage edge and is clamped so that small cells become at most a circle/pill.
+ */
+export function drawCell(
+  ctx: RenderContext,
+  cell: Cell,
+  img: RenderImage,
+  width: number,
+  height: number,
+  cornerRadius: number,
+): void {
+  const r = toPixelRect(cell, width, height);
+  if (r.w <= 0 || r.h <= 0) return;
+  const src = coverSourceRect(img.width, img.height, r.w / r.h);
+  ctx.save();
+  ctx.imageSmoothingQuality = "high";
+  ctx.beginPath();
+  roundedRectPath(ctx, r.x, r.y, r.w, r.h, cornerRadius * Math.min(width, height));
+  ctx.clip();
+  ctx.drawImage(img.source, src.x, src.y, src.w, src.h, r.x, r.y, r.w, r.h);
+  ctx.restore();
+}
+
+/** Draws the collage. Used for the preview; export draws cell by cell (ADR 0004, 0010). */
+export function renderCollage(ctx: RenderContext, o: RenderOptions): void {
+  drawBackground(ctx, o.width, o.height, o.frameColor);
   for (const cell of o.cells) {
     const img = o.images[cell.index];
-    if (!img) continue;
-    const r = toPixelRect(cell, o.width, o.height);
-    if (r.w <= 0 || r.h <= 0) continue;
-    const src = coverSourceRect(img.width, img.height, r.w / r.h);
-    ctx.save();
-    ctx.beginPath();
-    roundedRectPath(ctx, r.x, r.y, r.w, r.h, radius);
-    ctx.clip();
-    ctx.drawImage(img.source, src.x, src.y, src.w, src.h, r.x, r.y, r.w, r.h);
-    ctx.restore();
+    if (img) drawCell(ctx, cell, img, o.width, o.height, o.cornerRadius);
   }
-  ctx.restore();
 }

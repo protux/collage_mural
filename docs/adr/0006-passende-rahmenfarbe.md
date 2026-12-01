@@ -1,6 +1,6 @@
 # ADR 0006: Berechnung passender Rahmenfarben
 
-- Status: angenommen
+- Status: angenommen, ergänzt durch ADR 0013
 - Datum: 2026-12-01
 
 ## Kontext

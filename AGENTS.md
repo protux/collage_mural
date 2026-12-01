@@ -44,6 +44,8 @@ docs/adr/   Architekturentscheidungen.
 - Fachlogik gehört nach `core`, auch wenn sie nur von der UI gebraucht wird.
   Was in `ui` landet, ist schwer zu testen.
 - Geometrie ist im Layout **relativ** (0..1). Pixel gibt es erst im Renderer.
+- Logik, die die UI braucht (Import-Grenzen, Größenberechnung, Parsen von Werten),
+  gehört trotzdem nach `core`, als reine Funktion mit Tests.
 - Zufall nur über den seeded RNG aus `src/core/random.ts`, nie `Math.random()` in
   `core`. Gleiche Eingabe und gleicher Seed müssen dasselbe Ergebnis liefern.
 
@@ -68,6 +70,14 @@ docs/adr/   Architekturentscheidungen.
 - Statisches HTML: `data-i18n="key"` (Text), `data-i18n-aria="key"` (aria-label),
   `data-i18n-title="key"` (title).
 
+## Speicher und Fotos (ADR 0010)
+
+- Nie Originalfotos als Bitmap im Zustand halten. Gehalten werden nur Vorschau-Bitmaps
+  nach `previewEdge()`, das Vorschaubild, die Farbstichprobe und die `File`-Referenz.
+- Export dekodiert die Originale nacheinander in Zielgröße und gibt sie sofort frei.
+- Jede `ImageBitmap` wird mit `close()` freigegeben, jede Object-URL mit
+  `revokeObjectURL`, auch auf Fehlerpfaden.
+
 ## Tests
 
 - Unit-Tests liegen neben dem Code als `*.test.ts`.
@@ -75,15 +85,35 @@ docs/adr/   Architekturentscheidungen.
   Eigenschaftstests (viele zufällige Eingaben, Invarianten prüfen). Diese Invarianten
   dürfen nicht abgeschwächt werden, nur damit Tests grün werden.
 - Bugfix = erst ein Test, der den Bug zeigt, dann der Fix.
-- E2E-Tests (`e2e/`) prüfen nur die Hauptabläufe. Testbilder werden im Test
-  per Canvas erzeugt, es werden keine Binärdateien eingecheckt.
+- Zu jeder Funktion gehören Tests für Fehler- und Randfälle, nicht nur für den
+  Normalfall (ADR 0012).
+- E2E-Tests (`e2e/`) laufen gegen den Produktions-Build in Chromium, Firefox und auf
+  einem Telefon (WebKit/iPhone in der CI). Importiere `test`/`expect` aus
+  `e2e/helpers.ts`: Jeder Test scheitert dann bei Konsolenfehlern oder
+  CSP-Verletzungen. Wer Fehler absichtlich provoziert, ruft `allowErrors()` auf.
+- Testbilder werden im Test per Canvas erzeugt (auch mit EXIF-Ausrichtung), es
+  werden keine Binärdateien eingecheckt.
+- Zustand über `data-frame-color` und `data-layout` an der Vorschau prüfen, statt
+  Pixel zu raten.
+
+## CSS und CSP
+
+- Media-Query-Blöcke, die Grundregeln überschreiben (Touch, mobile Toolbar), stehen
+  **am Ende** von `styles.css`. Sonst gewinnt die später definierte Grundregel.
+- Wegen der CSP (ADR 0014): keine `style`-Attribute per `setAttribute`, keine
+  Inline-Skripte. Dynamische Styles über `element.style.*` setzen.
 
 ## Barrierefreiheit und UX
 
 - Alles per Tastatur bedienbar. Optionen sind echte `<input>`/`<button>`-Elemente mit Label.
 - Die Drop-Zone ist auch ein Datei-Auswahl-Button (Mobilgeräte haben kein Drag & Drop).
 - Fokus sichtbar lassen. Kontraste mindestens WCAG AA.
-- Mobil zuerst denken: Die App muss auf 360 px Breite benutzbar sein.
+- Mobil zuerst denken: Die App muss auf 360 px Breite ohne horizontales Scrollen
+  benutzbar sein. Touch-Ziele mindestens 32 px, Hauptaktionen 44 px.
+- Elemente, die Fokus haben können, nicht bei jeder Zustandsänderung neu bauen,
+  sonst geht der Tastaturfokus verloren (nur bei echten Strukturänderungen neu rendern).
+- Formularwerte immer aus dem Zustand setzen (`syncControls`), nie dem Browser
+  vertrauen: Firefox stellt Werte nach einem Reload wieder her.
 
 ## Git
 

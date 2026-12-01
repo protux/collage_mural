@@ -10,7 +10,7 @@ export const de = {
   "drop.button": "Fotos auswählen",
   "drop.hint": "JPEG, PNG, WebP, HEIC (wenn dein Browser es kann). Es wird nichts hochgeladen.",
   "drop.loading": "Fotos werden geladen …",
-  "drop.errors": "Einige Dateien konnten nicht gelesen werden:",
+  "drop.errors": "Einige Dateien konnten nicht gelesen werden: {files}",
   "drop.limit": "Maximal {max} Fotos. Weitere wurden ignoriert.",
   "images.heading": "Fotos",
   "images.count": "{n} Fotos",
@@ -53,6 +53,15 @@ export const de = {
   "export.share": "Teilen",
   "export.working": "Wird erstellt …",
   "export.failed": "Export fehlgeschlagen. Versuche eine kleinere Größe.",
+  "options.gapCapped": "{value} % (begrenzt bei {n} Fotos)",
+  "color.hex": "Hex-Farbwert der eigenen Farbe",
+  "export.copy": "Bild kopieren",
+  "export.copyTitle": "Kopiert die Collage als PNG in die Zwischenablage",
+  "export.copied":
+    "Collage als PNG kopiert. Du kannst sie jetzt z. B. in einen Chat oder eine Mail einfügen.",
+  "export.copyFailed": "Kopieren hat nicht geklappt. Lade die Collage stattdessen herunter.",
+  "export.shareReady": "Die Collage ist bereit. Tippe noch einmal auf „Teilen“.",
+  "export.shareFailed": "Teilen hat nicht geklappt. Lade die Collage stattdessen herunter.",
   "footer.privacy": "Deine Fotos werden nur in diesem Browser verarbeitet und nie hochgeladen.",
 } as const;
 
